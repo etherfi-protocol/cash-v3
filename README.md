@@ -33,19 +33,20 @@
 
 ### Environment Setup
 
-Create a `.env` file with the following variables:
+Secrets live in the `cash-v3` 1Password Environment, not in a local `.env` file. `.env.example` lists the variable names.
 
-```
-PRIVATE_KEY=
-MAINNET_RPC=
-ARBITRUM_RPC=
-BASE_RPC=
-SCROLL_RPC=
-MAINNET_ETHERSCAN_KEY=
-SCROLLSCAN_KEY=
-BASESCAN_KEY=
+Prerequisites:
 
+1. Install the [1Password CLI](https://www.1password.dev/cli/) (`op`) and sign in.
+2. Ask a maintainer for access to the `cash-v3` Environment (ID `4uilaxsehc43c2ehzjslmb5nda`).
+
+Prefix any command that needs secrets with `op run`:
+
+```bash
+op run --environment 4uilaxsehc43c2ehzjslmb5nda -- <command>
 ```
+
+To reference a variable in the command itself, wrap it in `sh -c` so the shell expands it after `op run` has loaded the secrets.
 
 ### Testing
 
@@ -71,7 +72,7 @@ so they are skipped by the default profile and run under the `lend` profile agai
 fork. Run them with:
 
 ```bash
-source .env && FOUNDRY_PROFILE=lend TEST_CHAIN=10 TEST_RPC="$OPTIMISM_RPC" forge test
+op run --environment 4uilaxsehc43c2ehzjslmb5nda -- sh -c 'FOUNDRY_PROFILE=lend TEST_CHAIN=10 TEST_RPC="$OPTIMISM_RPC" forge test'
 ```
 
 ### Deployment
@@ -79,7 +80,7 @@ source .env && FOUNDRY_PROFILE=lend TEST_CHAIN=10 TEST_RPC="$OPTIMISM_RPC" forge
 Deploy the contracts using Forge scripts:
 
 ```bash
-source .env && forge script scripts/Setup.s.sol:Setup --rpc-url RPC_URL --chain CHAIN_ID -vvvv --broadcast --verify
+op run --environment 4uilaxsehc43c2ehzjslmb5nda -- forge script scripts/Setup.s.sol:Setup --rpc-url RPC_ALIAS --chain CHAIN_ID -vvvv --broadcast --verify
 ```
 
-Replace `RPC_URL` with the appropriate RPC endpoint (e.g., `$SCROLL_RPC`) and `CHAIN_ID` with the target chain ID.
+Replace `RPC_ALIAS` with an alias from `[rpc_endpoints]` in `foundry.toml` (e.g., `scroll`) and `CHAIN_ID` with the target chain ID.
