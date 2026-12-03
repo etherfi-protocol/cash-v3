@@ -50,37 +50,31 @@ To reference a variable in the command itself, wrap it in `sh -c` so the shell e
 
 ### Testing
 
-Run the test suite with Forge:
+The `Makefile` wraps common tasks and loads secrets through `op run`. Run `make help` to list targets.
 
 ```bash
-pnpm install && forge test
+make install    # forge and pnpm dependencies
+make test       # every default-profile test
+make test-match MATCH=test/path/to/file.t.sol
 ```
+
+`make test-safe`, `make test-rest`, `make test-deployed` and `make test-lend` run the same shards as CI.
 
 Getting revert from the `The VM::deployCode` cheat code? Run:
 ```bash
-forge clean && forge build 
-```
-
-For specific test files:
-
-```bash
-forge test --match-path test/path/to/file.t.sol -vvv
+make clean build
 ```
 
 The real-gateway tests (`test/safe/modules/cash/lend/**`) deploy a real Aave v4 instance in-test,
 so they are skipped by the default profile and run under the `lend` profile against an Optimism
-fork. Run them with:
-
-```bash
-op run --environment 4uilaxsehc43c2ehzjslmb5nda -- sh -c 'FOUNDRY_PROFILE=lend TEST_CHAIN=10 TEST_RPC="$OPTIMISM_RPC" forge test'
-```
+fork. Run them with `make test-lend`, or `make test-soak` for a longer invariant campaign.
 
 ### Deployment
 
 Deploy the contracts using Forge scripts:
 
 ```bash
-op run --environment 4uilaxsehc43c2ehzjslmb5nda -- forge script scripts/Setup.s.sol:Setup --rpc-url RPC_ALIAS --chain CHAIN_ID -vvvv --broadcast --verify
+make script SCRIPT=scripts/Setup.s.sol:Setup RPC=scroll ARGS="--chain CHAIN_ID --broadcast --verify"
 ```
 
-Replace `RPC_ALIAS` with an alias from `[rpc_endpoints]` in `foundry.toml` (e.g., `scroll`) and `CHAIN_ID` with the target chain ID.
+Set `RPC` to an alias from `[rpc_endpoints]` in `foundry.toml` and `CHAIN_ID` to the target chain ID.
