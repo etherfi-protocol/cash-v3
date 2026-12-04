@@ -15,19 +15,19 @@ import { RecoverySetConfigLib } from "../recovery/RecoverySetConfigLib.sol";
  * @notice The single Optimism-side 3CP that adds every new destination chain as a LZ peer on the
  *         singleton cross-chain AssetRecoveryModule. One bundle, signed by the operating safe (the
  *         module's OApp owner/delegate), with one setPeer call per chain:
- *           - setPeer(30109, dispatcher)   // Polygon
- *           - setPeer(30145, dispatcher)   // Gnosis
- *           - setPeer(30202, dispatcher)   // opBNB
+ *           - setPeer(30106, dispatcher)   // Avalanche
+ *           - setPeer(30416, dispatcher)   // Robinhood Chain
+ *
+ *         Polygon (30109) and opBNB (30202) were peered by the previous round of this script
+ *         (3CP-672), so they are no longer emitted. Gnosis (30145) is still not deployed.
  *
  *         The dispatcher is the canonical CREATE3 singleton (same address on every dest chain), so
  *         the peer value is identical for all. Peers must be set on BOTH sides (this + each dest
  *         3CP's dispatcher.setPeer(30111, module)) before recovery to a chain works.
  *
- *         opBNB additionally gets a send-ULN endpoint.setConfig() (no default DVN pathway
- *         OP->opBNB) pinning the LZ Labs DVN — see RecoverySetConfigLib.
- *
- * ponytail TODO (ALL_CHAINS_LAUNCH.md), before go-live:
- *   - Avalanche: add setPeer(30106, dispatcher).
+ *         Robinhood Chain additionally gets a send-ULN endpoint.setConfig() pinning the 4-DVN quorum
+ *         (the OP->Robinhood default is LZDeadDVN, as it was for opBNB), see RecoverySetConfigLib.
+ *         OP->Avalanche already defaults to the same 4-DVN quorum, so it needs no setConfig.
  *
  * Run on Optimism:
  *   source .env && forge script scripts/gnosis-txs/RecoveryOPAddChains3CP.s.sol --rpc-url $OPTIMISM_RPC
@@ -39,6 +39,8 @@ contract RecoveryOPAddChains3CP is GnosisHelpers, Utils, Test {
     uint32 constant POLYGON_EID = 30109;
     uint32 constant GNOSIS_EID  = 30145;
     uint32 constant OPBNB_EID   = 30202;
+    uint32 constant AVALANCHE_EID = 30106;
+    uint32 constant ROBINHOOD_EID = 30416;
 
     function run() public {
         require(block.chainid == 10, "must run on Optimism (source)");
@@ -51,14 +53,16 @@ contract RecoveryOPAddChains3CP is GnosisHelpers, Utils, Test {
         string memory safe = addressToHex(RecoveryDeployConfig.OPERATING_SAFE);
         string memory txs = _getGnosisHeader("10", safe);
 
-        // ponytail: opBNB + Polygon this round (both dest sides deployed + wired). Gnosis stays
-        // commented until its dispatcher is deployed and its dest 3CP is ready.
-        txs = _appendSetPeer(txs, module, POLYGON_EID, peer, false);
+        // This round: Avalanche + Robinhood Chain. Polygon and opBNB were executed in 3CP-672 and stay
+        // commented, as does Gnosis until its dispatcher is deployed and its dest 3CP is ready.
+        // txs = _appendSetPeer(txs, module, POLYGON_EID, peer, false);
         // txs = _appendSetPeer(txs, module, GNOSIS_EID,  peer, false);
-        txs = _appendSetPeer(txs, module, OPBNB_EID,   peer, false);
+        // txs = _appendSetPeer(txs, module, OPBNB_EID,   peer, false);
+        txs = _appendSetPeer(txs, module, AVALANCHE_EID, peer, false);
+        txs = _appendSetPeer(txs, module, ROBINHOOD_EID, peer, false);
 
-        // opBNB: pin the LZ Labs DVN on the module's SEND config (no default DVN pathway).
-        (address t1, bytes memory d1) = RecoverySetConfigLib.opSendConfig(module, OPBNB_EID);
+        // Robinhood Chain: pin the 4-DVN quorum on the module SEND config (no default DVN pathway).
+        (address t1, bytes memory d1) = RecoverySetConfigLib.opSendConfig(module, ROBINHOOD_EID);
         txs = _appendCall(txs, t1, d1, true); // last call in the bundle
 
         vm.createDir("./output", true);

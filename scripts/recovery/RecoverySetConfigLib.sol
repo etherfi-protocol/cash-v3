@@ -5,28 +5,33 @@ import { IMessageLibManager, SetConfigParam } from "@layerzerolabs/lz-evm-protoc
 
 /**
  * @title RecoverySetConfigLib
- * @notice ULN `setConfig` calldata for the opBNB (204) recovery route, which has no default LZ DVN
- *         pathway to/from OP — so the OApp must pin the DVNs explicitly on both the OP send side and
- *         the destination receive side.
+ * @notice ULN `setConfig` calldata for the recovery routes that have no default LZ DVN pathway
+ *         to/from OP: opBNB (204) and Robinhood Chain (4663). On both routes the LZ default config
+ *         points at `LZDeadDVN`, which never verifies, so the OApp must pin the DVNs explicitly on
+ *         both the OP send side and the destination receive side.
  *
  *         Uses a **4-DVN quorum** (LayerZero Labs + Nethermind + Horizen + Canary) with **45 block
  *         confirmations** on both sides — matching the org-wide standard rolled out in 3CP-455 (weETH
  *         OFT security upgrade) across all 20 chains. A single required DVN never reaches quorum on
- *         this route (message sends but stalls INFLIGHT / DVN WAITING); LZ requires >=2, and 4 is the
- *         etherfi convention. All four providers are available on both OP and opBNB.
+ *         these routes (message sends but stalls INFLIGHT / DVN WAITING); LZ requires >=2, and 4 is the
+ *         etherfi convention. All four providers are available on OP, opBNB and Robinhood Chain.
+ *         (LayerZero metadata now lists the Nethermind DVN addresses under the name Twinstake.)
  *
  *         `requiredDVNs` MUST be sorted ascending by address with no dupes (the ULN setter enforces
  *         it); `_uln` sorts the set before encoding, so callers may pass any order.
  *
  *         Addresses are from LayerZero metadata (metadata.layerzero-api.com/v1/metadata). The OP send
  *         lib + DVN quorum are proven on a live OP fork by
- *         `test/integration/fork/RecoverySetConfigProbe.t.sol` (quote OP->opBNB succeeds).
+ *         `test/integration/fork/RecoverySetConfigProbe.t.sol` (quote OP->opBNB succeeds) and
+ *         `test/integration/fork/RecoverySourceForkRobinhood.t.sol` (quote OP->Robinhood succeeds).
  *
  *         Defined once so the ULN encoding lives in a single place across both 3CP generators.
  */
 library RecoverySetConfigLib {
-    // EndpointV2 — identical on OP, opBNB and X-Layer.
+    // EndpointV2 on OP (the send side). opBNB uses the same address; Robinhood Chain does not.
     address internal constant ENDPOINT = 0x1a44076050125825900e736c501f859c50fE728c;
+    // EndpointV2 on Robinhood Chain.
+    address internal constant ROBINHOOD_ENDPOINT = 0x6F475642a6e85809B1c36Fa62763669b1b48DD5B;
     uint32  internal constant CONFIG_TYPE_ULN = 2;
     // 45 confirmations — matches the 3CP-455 org-wide DVN standard.
     uint64  internal constant CONFIRMATIONS = 45;
@@ -47,6 +52,13 @@ library RecoverySetConfigLib {
     address internal constant OPBNB_HORIZEN_DVN       = 0xDd7B5E1dB4AaFd5C8EC3b764eFB8ed265Aa5445B;
     address internal constant OPBNB_CANARY_DVN        = 0xE5491Fac6965Aa664EFD6d1aE5e7D1d56Da4FDDa;
 
+    // Robinhood Chain destination (receive) DVNs, keyed off srcEid = OP.
+    address internal constant ROBINHOOD_RECEIVE_ULN     = 0xe1844c5D63a9543023008D332Bd3d2e6f1FE1043;
+    address internal constant ROBINHOOD_LZLABS_DVN       = 0xd01ae6905d48315f7bE10C7330aeCF8360Ef5b12;
+    address internal constant ROBINHOOD_NETHERMIND_DVN   = 0x0Ffe02DF012299A370D5dd69298A5826EAcaFdF8;
+    address internal constant ROBINHOOD_HORIZEN_DVN       = 0x1258A278519c7f4bd997a9c3BFd4Aa802a028D89;
+    address internal constant ROBINHOOD_CANARY_DVN        = 0x8D77D35604A9f37f488E41D1d916b2A0088F82Dd;
+
     /// Mirror of `UlnBase.UlnConfig` (same field order/types) for abi.encode.
     struct UlnConfig {
         uint64 confirmations;
@@ -59,7 +71,13 @@ library RecoverySetConfigLib {
 
     /// True for the chains whose recovery route needs an explicit DVN setConfig.
     function needsSetConfig(uint256 chainId) internal pure returns (bool) {
-        return chainId == 204;
+        return chainId == 204 || chainId == 4663;
+    }
+
+    /// EndpointV2 on a destination chain that needs setConfig.
+    function destEndpoint(uint256 chainId) internal pure returns (address) {
+        if (chainId == 4663) return ROBINHOOD_ENDPOINT;
+        return ENDPOINT;
     }
 
     /// endpoint.setConfig calldata for the OP module's SEND ULN toward one dest route (`dstEid`).
@@ -86,7 +104,7 @@ library RecoverySetConfigLib {
         (address lib, address d0, address d1, address d2, address d3) = _destLibDvns(chainId);
         SetConfigParam[] memory params = new SetConfigParam[](1);
         params[0] = SetConfigParam({ eid: OP_EID, configType: CONFIG_TYPE_ULN, config: _uln(d0, d1, d2, d3) });
-        return (ENDPOINT, abi.encodeCall(IMessageLibManager.setConfig, (dispatcher, lib, params)));
+        return (destEndpoint(chainId), abi.encodeCall(IMessageLibManager.setConfig, (dispatcher, lib, params)));
     }
 
     /// 4-DVN quorum. Sorts the set ascending (ULN requires `requiredDVNs` sorted, no dupes).
@@ -114,6 +132,9 @@ library RecoverySetConfigLib {
     {
         if (chainId == 204) {
             return (OPBNB_RECEIVE_ULN, OPBNB_LZLABS_DVN, OPBNB_NETHERMIND_DVN, OPBNB_HORIZEN_DVN, OPBNB_CANARY_DVN);
+        }
+        if (chainId == 4663) {
+            return (ROBINHOOD_RECEIVE_ULN, ROBINHOOD_LZLABS_DVN, ROBINHOOD_NETHERMIND_DVN, ROBINHOOD_HORIZEN_DVN, ROBINHOOD_CANARY_DVN);
         }
         revert("no custom receive DVN pathway for this chain");
     }
