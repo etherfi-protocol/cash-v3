@@ -19,7 +19,7 @@ import { RecoverySetConfigLib } from "../recovery/RecoverySetConfigLib.sol";
  *           - setPeer(30416, dispatcher)   // Robinhood Chain
  *
  *         Polygon (30109) and opBNB (30202) were peered by the previous round of this script
- *         (3CP-672), so they are no longer emitted. Gnosis (30145) is still not deployed.
+ *         (3CP-secure #672), so they are no longer emitted. Gnosis (30145) is still not deployed.
  *
  *         The dispatcher is the canonical CREATE3 singleton (same address on every dest chain), so
  *         the peer value is identical for all. Peers must be set on BOTH sides (this + each dest
@@ -53,7 +53,7 @@ contract RecoveryOPAddChains3CP is GnosisHelpers, Utils, Test {
         string memory safe = addressToHex(RecoveryDeployConfig.OPERATING_SAFE);
         string memory txs = _getGnosisHeader("10", safe);
 
-        // This round: Avalanche + Robinhood Chain. Polygon and opBNB were executed in 3CP-672 and stay
+        // This round: Avalanche + Robinhood Chain. Polygon and opBNB were executed in 3CP-secure #672 and stay
         // commented, as does Gnosis until its dispatcher is deployed and its dest 3CP is ready.
         // txs = _appendSetPeer(txs, module, POLYGON_EID, peer, false);
         // txs = _appendSetPeer(txs, module, GNOSIS_EID,  peer, false);

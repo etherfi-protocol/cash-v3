@@ -50,13 +50,8 @@ contract RecoverySourceForkOpBnb is Test {
         _assertPathwayQuotable(OPBNB_EID, "OP->opBNB");
     }
 
-    /// setPeer (owner-gated) opens the recover() destEid gate.
-    function test_setPeer() public {
-        assertEq(module.peers(OPBNB_EID), bytes32(0), "opBNB peer already set?");
-
-        vm.prank(module.owner()); // operating safe
-        module.setPeer(OPBNB_EID, _toBytes32(DISPATCHER));
-
+    /// opBNB was peered by the OP-side 3CP (3CP-secure #672), so the recover() destEid gate is open.
+    function test_peerIsSet() public view {
         assertEq(module.peers(OPBNB_EID), _toBytes32(DISPATCHER), "opBNB peer not set");
     }
 
