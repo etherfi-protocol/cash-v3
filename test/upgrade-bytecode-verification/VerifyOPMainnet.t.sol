@@ -57,6 +57,11 @@ import { TopUpDest } from "../../src/top-up/TopUpDest.sol";
 /// Usage:
 ///   TEST_CHAIN=10 forge test --match-contract VerifyOPMainnetBytecode -vv
 contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
+    /// @dev The Optimism trading data provider shares the Cash data provider's pre-re-gating implementation
+    function _tradingDataProviderPreRegate(address impl) internal pure override returns (bool) {
+        return impl == OLD_OP_DP_IMPL;
+    }
+
     // Deployed proxy addresses from deployments.json
     address dataProviderProxy;
     address roleRegistryProxy;
@@ -174,6 +179,7 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
     // ---- Core infrastructure ----
 
     function test_verifyBytecode_EtherFiDataProvider() public {
+        vm.skip(dataProviderImpl == OLD_OP_DP_IMPL); // pre-rollout: the pending check covers the new impl
         address local = address(new EtherFiDataProvider());
         _verify("EtherFiDataProvider", dataProviderImpl, local);
     }
@@ -210,6 +216,7 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
     }
 
     function test_verifyBytecode_CashModuleSetters() public {
+        vm.skip(cashModuleSettersImpl == OLD_SETTERS); // pre-rollout: the pending check covers the new setters
         address local = address(new CashModuleSetters(dataProviderProxy));
         _verify("CashModuleSetters", cashModuleSettersImpl, local);
     }
@@ -329,6 +336,7 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
     }
 
     function test_verifyBytecode_FraxModule() public {
+        vm.skip(fraxModule == OLD_FRAX); // the pre-re-gating module stays enabled; the pending check covers the new one
         address local = address(new FraxModule(dataProviderProxy, cc.fraxusd, cc.fraxCustodian, cc.fraxRemoteHop));
         _verify("FraxModule", fraxModule, local);
     }
@@ -340,6 +348,7 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
 
     function test_verifyBytecode_LiquidUSDLiquifierModule() public {
         address liquifierImpl = _getImpl(liquidUsdLiquifierProxy);
+        vm.skip(liquifierImpl == OLD_LIQUIFIER_IMPL); // pre-rollout: the pending check covers the new impl
         address local = address(new LiquidUSDLiquifierOPModule(debtManagerProxy, dataProviderProxy));
         _verify("LiquidUSDLiquifierModule", liquifierImpl, local);
     }
@@ -358,6 +367,7 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
 
     function test_verifyBytecode_LendGateway() public {
         address gateway = _cash("LendGateway");
+        vm.skip(_getImpl(gateway) == OLD_GW_IMPL); // pre-rollout: the pending check covers the new impl
         address local = address(new LendGateway(dataProviderProxy, address(LendGateway(gateway).spoke())));
         _verify("LendGateway", _getImpl(gateway), local);
     }
@@ -376,6 +386,7 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
     }
 
     function test_verifyBytecode_MidasModule() public {
+        vm.skip(_cash("MidasModule") == OLD_MIDAS); // the pre-re-gating module stays enabled; the pending check covers the new one
         MidasModule live = MidasModule(_cash("MidasModule"));
         string[3] memory names = ["liquidReserve", "liquidEUR", "liquidRWA"];
         uint256 count;

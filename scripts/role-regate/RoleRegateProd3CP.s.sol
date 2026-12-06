@@ -32,7 +32,7 @@ import { RoleRegateProdConfig } from "./RoleRegateProdConfig.sol";
 ///         constructor config. Their signature digests bind the module address, so cash-be must switch to the new
 ///         addresses; retiring the old modules is a later 3CP.
 ///
-///         Optimism (10), two batches:
+///         Optimism (10), one batch:
 ///           Upgrade batch, Upgrade Safe 0xBAf0...2588 on the 2-day upgrade timelock (owner of the cash RoleRegistry):
 ///             schedule  upgradeTimelock.scheduleBatch
 ///             execute   upgradeTimelock.executeBatch (not before 2 days after the schedule executes)
@@ -43,11 +43,10 @@ import { RoleRegateProdConfig } from "./RoleRegateProdConfig.sol";
 ///             e. EtherFiDataProvider.configureDefaultModules([new Frax, new Midas], [true, true])  (also whitelists)
 ///             f. LendGateway.setDriver(new Frax, true)    (needs the RoleRegistry owner after c, audit I-03)
 ///             g. LendGateway.setDriver(new Midas, true)
-///           Operating batch, Admin Timelock Safe 0x4799...240B on the 8-hour operating timelock (ADMIN_TIMELOCK_ROLE):
-///             schedule  operatingTimelock.scheduleBatch
-///             execute   operatingTimelock.executeBatch (not before 8 hours after the schedule executes)
-///             a. new MidasModule.addMidasVaults(vaults listed on the live module after the new one was deployed:
-///                liquidDeFi from 3CP-740). The live module's other vaults are constructor args of the new one.
+///             h. new MidasModule.addMidasVaults(vaults listed on the live module after the new one was deployed:
+///                liquidDeFi from 3CP-740). The live module's other vaults are constructor args of the new one. The
+///                RoleRegistry owner (the upgrade timelock) may add a vault on the new module, so this rides in the
+///                upgrade batch rather than a separate operating-timelock batch.
 ///
 ///         The new Frax module is NOT made a CashModule withdraw requester, unlike the live one. Only its async
 ///         withdrawal (exit to Ethereum through the Frax remote hop) needs it, and the remote hop is paused with
@@ -64,7 +63,7 @@ import { RoleRegateProdConfig } from "./RoleRegateProdConfig.sol";
 ///
 ///         3CP-740 (liquidDeFi on the live MidasModule) and this 3CP can execute in either order: each adds the same
 ///         vault pair to a different module, and the end-state check compares the two modules whenever the live one
-///         already has it. Replay 740's Admin Safe bundles with PRIOR_BUNDLES or BETWEEN_BUNDLES to simulate both.
+///         already has it. Replay 740's bundles with PRIOR_BUNDLES or BETWEEN_BUNDLES to simulate both.
 ///
 ///         Precondition (Optimism): 3CP-788 executes first. The live xStocks StockMigrationModule withdraws a safe's
 ///         supplied stand-in to itself, which the new LendGateway rejects; 3CP-788 (cash-v3 #376) upgrades it to
@@ -89,13 +88,10 @@ import { RoleRegateProdConfig } from "./RoleRegateProdConfig.sol";
 contract RoleRegateProd3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCodeChecker, RoleRegateProdConfig {
     bytes32 internal constant TL_PREDECESSOR = bytes32(0);
     bytes32 internal constant TL_SALT_OP_UPGRADE = keccak256("RoleRegate.OP.Upgrade.v1");
-    bytes32 internal constant TL_SALT_OP_OPERATING = keccak256("RoleRegate.OP.Operating.v1");
     bytes32 internal constant TL_SALT_ETH_UPGRADE = keccak256("RoleRegate.ETH.Upgrade.v1");
 
     address[] internal targets;
     bytes[] internal payloads;
-    address[] internal opTargets;
-    bytes[] internal opPayloads;
 
     // Counts read right before the executes, so changes from bundles replayed in between are not attributed here
     uint256 internal whitelistedBefore;
@@ -121,9 +117,7 @@ contract RoleRegateProd3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCode
 
         // Governance preconditions
         _checkTimelock(UPGRADE_TIMELOCK, UPGRADE_DELAY);
-        _checkTimelock(OPERATING_TIMELOCK, OPERATING_DELAY);
         _requireProposerExecutor(UPGRADE_TIMELOCK, UPGRADE_SAFE);
-        _requireProposerExecutor(OPERATING_TIMELOCK, ADMIN_TIMELOCK_SAFE);
         require(registry.owner() == UPGRADE_TIMELOCK, "cash RoleRegistry owner is not the upgrade timelock");
         address[] memory atl = registry.roleHolders(registry.ADMIN_TIMELOCK_ROLE());
         require(atl.length == 1 && atl[0] == OPERATING_TIMELOCK, "ADMIN_TIMELOCK_ROLE is not held by exactly the operating timelock");
@@ -144,27 +138,21 @@ contract RoleRegateProd3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCode
 
         _buildOptimismBatches();
         TimelockController up = TimelockController(payable(UPGRADE_TIMELOCK));
-        TimelockController op = TimelockController(payable(OPERATING_TIMELOCK));
         bytes32 upId = up.hashOperationBatch(targets, new uint256[](targets.length), payloads, TL_PREDECESSOR, TL_SALT_OP_UPGRADE);
-        bytes32 opId = op.hashOperationBatch(opTargets, new uint256[](opTargets.length), opPayloads, TL_PREDECESSOR, TL_SALT_OP_OPERATING);
-        require(!up.isOperation(upId) && !op.isOperation(opId), "operation already scheduled");
+        require(!up.isOperation(upId), "operation already scheduled");
 
         (string memory upSchedule, string memory upExecute) = _writeBundles(UPGRADE_SAFE, UPGRADE_TIMELOCK, targets, payloads, UPGRADE_DELAY, TL_SALT_OP_UPGRADE, "op-upgrade");
-        (string memory opSchedule, string memory opExecute) = _writeBundles(ADMIN_TIMELOCK_SAFE, OPERATING_TIMELOCK, opTargets, opPayloads, OPERATING_DELAY, TL_SALT_OP_OPERATING, "op-operating");
 
         // Neither Safe can do any of it directly
         _expectRevert(UPGRADE_SAFE, OP_DATA_PROVIDER, payloads[0], "Upgrade Safe upgraded the data provider directly");
         _expectRevert(UPGRADE_SAFE, CASH_MODULE, payloads[1], "Upgrade Safe swapped the setters directly");
-        _expectRevert(ADMIN_TIMELOCK_SAFE, NEW_MIDAS, opPayloads[0], "Admin Timelock Safe added a Midas vault directly");
+        _expectRevert(UPGRADE_SAFE, NEW_MIDAS, payloads[7], "Upgrade Safe added a Midas vault directly");
 
-        console.log("=== Simulating schedules (Upgrade Safe, Admin Timelock Safe) ===");
+        console.log("=== Simulating schedule (Upgrade Safe) ===");
         executeGnosisTransactionBundle(upSchedule);
-        executeGnosisTransactionBundle(opSchedule);
         require(up.isOperationPending(upId) && !up.isOperationReady(upId), "upgrade batch not pending after schedule");
-        require(op.isOperationPending(opId) && !op.isOperationReady(opId), "operating batch not pending after schedule");
 
         vm.warp(block.timestamp + OPERATING_DELAY + 1);
-        require(op.isOperationReady(opId), "operating batch not ready after 8 hours");
         _expectRevert(UPGRADE_SAFE, UPGRADE_TIMELOCK, _executeData(targets, payloads, TL_SALT_OP_UPGRADE), "upgrade batch executed after only 8 hours");
 
         vm.warp(block.timestamp + UPGRADE_DELAY);
@@ -179,9 +167,6 @@ contract RoleRegateProd3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCode
         console.log("=== Simulating execute (Upgrade Safe, upgrade batch) ===");
         executeGnosisTransactionBundle(upExecute);
         require(up.isOperationDone(upId), "upgrade batch not done after execute");
-        console.log("=== Simulating execute (Admin Timelock Safe, operating batch) ===");
-        executeGnosisTransactionBundle(opExecute);
-        require(op.isOperationDone(opId), "operating batch not done after execute");
 
         _assertOptimismEndState();
         _probeOptimismBehaviour();
@@ -193,8 +178,6 @@ contract RoleRegateProd3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCode
         console.log("  [OK] new MidasModule enabled next to the live one:", NEW_MIDAS);
         console.log("2-day operation id:");
         console.logBytes32(upId);
-        console.log("8h operation id:");
-        console.logBytes32(opId);
     }
 
     function _buildOptimismBatches() internal {
@@ -221,8 +204,8 @@ contract RoleRegateProd3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCode
         payloads.push(abi.encodeCall(LendGateway.setDriver, (NEW_MIDAS, true)));
 
         (address[] memory addTokens, address[] memory addDeposits, address[] memory addRedemptions) = _midasAddedArgs();
-        opTargets.push(NEW_MIDAS);
-        opPayloads.push(abi.encodeCall(MidasModule.addMidasVaults, (addTokens, addDeposits, addRedemptions)));
+        targets.push(NEW_MIDAS);
+        payloads.push(abi.encodeCall(MidasModule.addMidasVaults, (addTokens, addDeposits, addRedemptions)));
     }
 
     /// @dev The new LendGateway only pays a withdrawal to the safe, a settlement dispatcher or (borrows) the DebtManager.

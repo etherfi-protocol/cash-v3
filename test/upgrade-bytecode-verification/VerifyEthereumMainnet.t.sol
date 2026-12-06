@@ -27,6 +27,10 @@ import { TradingStackBytecode } from "./TradingStackBytecode.sol";
 /// Usage:
 ///   ENV=mainnet forge test --match-contract VerifyEthereumMainnetBytecode -vv
 contract VerifyEthereumMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
+    function _tradingDataProviderPreRegate(address impl) internal pure override returns (bool) {
+        return impl == OLD_ETH_DP_IMPL;
+    }
+
     address internal constant WETH = 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2;
 
     string deployments;
@@ -79,6 +83,7 @@ contract VerifyEthereumMainnetBytecode is TradingStackBytecode, RoleRegateProdCo
     ///      satisfy the constructor.
     function test_verifyBytecode_TradingSafeLiquidDepositModule() public {
         TradingSafeLiquidDepositModule live = TradingSafeLiquidDepositModule(_tradingAddr("TradingSafeLiquidDepositModule"));
+        vm.skip(address(live) == OLD_DEPOSIT_MODULE); // the pre-re-gating module stays enabled; the pending check covers the new one
         address[] memory assets = new address[](1);
         assets[0] = LIQUID_BTC;
         address[] memory tellers = new address[](1);
