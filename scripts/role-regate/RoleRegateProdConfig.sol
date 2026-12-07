@@ -13,8 +13,11 @@ pragma solidity ^0.8.28;
 abstract contract RoleRegateProdConfig {
     // ─────────────────────────────── governance ───────────────────────────────
 
-    /// @dev Governance Safe, proposer and executor on the 2-day upgrade timelock on both chains
+    /// @dev Governance Safe, proposer and executor on the 2-day upgrade timelock on both chains. Signs the Ethereum batch.
     address internal constant GOVERNANCE_SAFE = 0xA6cf33124cb342D1c604cAC87986B965F428AAC4;
+    /// @dev Upgrade Safe, proposer and executor on the 2-day upgrade timelock. Signs the Optimism upgrade batch, so it
+    ///      queues in one nonce sequence with the StockMigrationModule fix (3CP-788) that has to execute first.
+    address internal constant UPGRADE_SAFE = 0xBAf0E1af05c5ab8Bb709d13e1B6DeDd53b492588;
     /// @dev Admin Timelock Safe (OP), proposer and executor on the 8-hour operating timelock
     address internal constant ADMIN_TIMELOCK_SAFE = 0x47992A4E7920EE57eb3dD06131C1a086963b240B;
     /// @dev Owns the cash RoleRegistry (OP) and the trading RoleRegistry (Ethereum)
@@ -68,10 +71,16 @@ abstract contract RoleRegateProdConfig {
 
     /// @dev Aave v4 Hub of the Cash Spoke; its asset id equals the Spoke reserve id for every Cash listing
     address internal constant AAVE_HUB = 0x66753c4e3fC84f1eD0e3C267C927284E9d90C572;
-    /// @dev xStocks StockMigrationModule. It withdraws a safe's supplied stand-in from the LendGateway to itself,
-    ///      which the new LendGateway's recipient check rejects, so the upgrade waits until no stand-in it migrates
-    ///      is still supplied.
+    /// @dev xStocks StockMigrationModule. Its live implementation withdraws a safe's supplied stand-in from the
+    ///      LendGateway to itself, which the new LendGateway's recipient check rejects. 3CP-788 (cash-v3 #376) upgrades it
+    ///      to withdraw to the safe; that upgrade has to execute before this one.
     address internal constant STOCK_MIGRATION_MODULE = 0x15A90D4548bEB6D0f7140c17497F632e329e14dD;
+    /// @dev StockMigrationModule implementation that withdraws to the safe (CREATE3, salt below, from cash-v3 #376)
+    address internal constant STOCK_MIGRATION_FIXED_IMPL = 0xa8f3FF7eeFfd180Ac181c563d08C16dBA3EA7941;
+    string internal constant STOCK_MIGRATION_FIXED_IMPL_SALT = "Prod.StockMigrationModule.WithdrawToSafeImpl";
+    /// @dev 3CP-788's upgrade-timelock salt and operation id (upgradeToAndCall(STOCK_MIGRATION_FIXED_IMPL, ""))
+    bytes32 internal constant STOCK_MIGRATION_FIX_SALT = keccak256("Prod.StockMigrationModule.withdrawToSafeUpgrade");
+    bytes32 internal constant STOCK_MIGRATION_FIX_OP_ID = 0x4d2dfbdd56ee611089f77550977ad1712e49f62329aaeacd64edfbb081728bdd;
 
     /// @dev Stand-in tokens with a StockMigrationModule swap pair on 2026-11-09, and their Spoke reserve ids
     function _standIns() internal pure returns (address[] memory tokens, uint256[] memory reserveIds) {

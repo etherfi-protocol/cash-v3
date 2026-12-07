@@ -33,7 +33,7 @@ import { RoleRegateProdConfig } from "./RoleRegateProdConfig.sol";
 ///         addresses; retiring the old modules is a later 3CP.
 ///
 ///         Optimism (10), two batches:
-///           Upgrade batch, governance Safe 0xA6cf...AAC4 on the 2-day upgrade timelock (owner of the cash RoleRegistry):
+///           Upgrade batch, Upgrade Safe 0xBAf0...2588 on the 2-day upgrade timelock (owner of the cash RoleRegistry):
 ///             schedule  upgradeTimelock.scheduleBatch
 ///             execute   upgradeTimelock.executeBatch (not before 2 days after the schedule executes)
 ///             a. EtherFiDataProvider.upgradeToAndCall(new impl)
@@ -66,10 +66,14 @@ import { RoleRegateProdConfig } from "./RoleRegateProdConfig.sol";
 ///         vault pair to a different module, and the end-state check compares the two modules whenever the live one
 ///         already has it. Replay 740's Admin Safe bundles with PRIOR_BUNDLES or BETWEEN_BUNDLES to simulate both.
 ///
-///         Precondition (Optimism): the xStocks StockMigrationModule has finished migrating supplied stand-ins. It
-///         withdraws a safe's supplied stand-in to itself, which the new LendGateway rejects, so the run fails while
-///         any stand-in with a swap pair is still supplied on the Spoke. ALLOW_UNMIGRATED_STAND_INS=true simulates
-///         anyway, for checking only.
+///         Precondition (Optimism): 3CP-788 executes first. The live xStocks StockMigrationModule withdraws a safe's
+///         supplied stand-in to itself, which the new LendGateway rejects; 3CP-788 (cash-v3 #376) upgrades it to
+///         withdraw to the safe. Both go through the Upgrade Safe: 3CP-788 schedules at nonce 11 and executes at 13,
+///         this upgrade batch schedules at 12 and executes at 14. Right before this execute the run requires the
+///         module on the fixed implementation, replaying 3CP-788 on the fork if it has not executed (its implementation
+///         must be deployed, or built from a tree that has cash-v3 #376). With no stand-in left supplied the fix is not
+///         needed and the run passes without it. After the executes, the keeper migrates one supplied position per
+///         stand-in through the new LendGateway (MIGRATION_SAMPLE_SAFES overrides the sample safes).
 ///
 ///         If the contracts are not deployed yet (DeployRoleRegateProd.s.sol), the simulation deploys them on the
 ///         fork with the same salts and args; the real deploy is still a precondition for signing.
@@ -118,7 +122,7 @@ contract RoleRegateProd3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCode
         // Governance preconditions
         _checkTimelock(UPGRADE_TIMELOCK, UPGRADE_DELAY);
         _checkTimelock(OPERATING_TIMELOCK, OPERATING_DELAY);
-        _requireProposerExecutor(UPGRADE_TIMELOCK, GOVERNANCE_SAFE);
+        _requireProposerExecutor(UPGRADE_TIMELOCK, UPGRADE_SAFE);
         _requireProposerExecutor(OPERATING_TIMELOCK, ADMIN_TIMELOCK_SAFE);
         require(registry.owner() == UPGRADE_TIMELOCK, "cash RoleRegistry owner is not the upgrade timelock");
         address[] memory atl = registry.roleHolders(registry.ADMIN_TIMELOCK_ROLE());
@@ -132,11 +136,11 @@ contract RoleRegateProd3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCode
         require(dp.isDefaultModule(OLD_FRAX) && dp.isDefaultModule(OLD_MIDAS), "old modules are not default modules");
         require(gw.isDriver(OLD_FRAX) && gw.isDriver(OLD_MIDAS) && gw.isDriver(OP_LIQUIFIER), "old drivers changed");
 
-        _requireStandInsMigrated();
         _ensureOptimismContracts();
         require(!dp.isWhitelistedModule(NEW_FRAX) && !dp.isWhitelistedModule(NEW_MIDAS), "new module already whitelisted");
         require(!gw.isDriver(NEW_FRAX) && !gw.isDriver(NEW_MIDAS), "new module already a driver");
         _checkMidasAdds();
+        _scheduleStockMigrationFix();
 
         _buildOptimismBatches();
         TimelockController up = TimelockController(payable(UPGRADE_TIMELOCK));
@@ -145,15 +149,15 @@ contract RoleRegateProd3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCode
         bytes32 opId = op.hashOperationBatch(opTargets, new uint256[](opTargets.length), opPayloads, TL_PREDECESSOR, TL_SALT_OP_OPERATING);
         require(!up.isOperation(upId) && !op.isOperation(opId), "operation already scheduled");
 
-        (string memory upSchedule, string memory upExecute) = _writeBundles(GOVERNANCE_SAFE, UPGRADE_TIMELOCK, targets, payloads, UPGRADE_DELAY, TL_SALT_OP_UPGRADE, "op-upgrade");
+        (string memory upSchedule, string memory upExecute) = _writeBundles(UPGRADE_SAFE, UPGRADE_TIMELOCK, targets, payloads, UPGRADE_DELAY, TL_SALT_OP_UPGRADE, "op-upgrade");
         (string memory opSchedule, string memory opExecute) = _writeBundles(ADMIN_TIMELOCK_SAFE, OPERATING_TIMELOCK, opTargets, opPayloads, OPERATING_DELAY, TL_SALT_OP_OPERATING, "op-operating");
 
         // Neither Safe can do any of it directly
-        _expectRevert(GOVERNANCE_SAFE, OP_DATA_PROVIDER, payloads[0], "governance Safe upgraded the data provider directly");
-        _expectRevert(GOVERNANCE_SAFE, CASH_MODULE, payloads[1], "governance Safe swapped the setters directly");
+        _expectRevert(UPGRADE_SAFE, OP_DATA_PROVIDER, payloads[0], "Upgrade Safe upgraded the data provider directly");
+        _expectRevert(UPGRADE_SAFE, CASH_MODULE, payloads[1], "Upgrade Safe swapped the setters directly");
         _expectRevert(ADMIN_TIMELOCK_SAFE, NEW_MIDAS, opPayloads[0], "Admin Timelock Safe added a Midas vault directly");
 
-        console.log("=== Simulating schedules (governance Safe, Admin Timelock Safe) ===");
+        console.log("=== Simulating schedules (Upgrade Safe, Admin Timelock Safe) ===");
         executeGnosisTransactionBundle(upSchedule);
         executeGnosisTransactionBundle(opSchedule);
         require(up.isOperationPending(upId) && !up.isOperationReady(upId), "upgrade batch not pending after schedule");
@@ -161,17 +165,18 @@ contract RoleRegateProd3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCode
 
         vm.warp(block.timestamp + OPERATING_DELAY + 1);
         require(op.isOperationReady(opId), "operating batch not ready after 8 hours");
-        _expectRevert(GOVERNANCE_SAFE, UPGRADE_TIMELOCK, _executeData(targets, payloads, TL_SALT_OP_UPGRADE), "upgrade batch executed after only 8 hours");
+        _expectRevert(UPGRADE_SAFE, UPGRADE_TIMELOCK, _executeData(targets, payloads, TL_SALT_OP_UPGRADE), "upgrade batch executed after only 8 hours");
 
         vm.warp(block.timestamp + UPGRADE_DELAY);
         require(up.isOperationReady(upId), "upgrade batch not ready after 2 days");
         _replayBundles("BETWEEN_BUNDLES");
+        bool stockMigrationFixed = _requireStockMigrationFix();
 
         whitelistedBefore = dp.getWhitelistedModules().length;
         defaultsBefore = dp.getDefaultModules().length;
         requestersBefore = cash.getWhitelistedModulesCanRequestWithdraw().length;
 
-        console.log("=== Simulating execute (governance Safe, upgrade batch) ===");
+        console.log("=== Simulating execute (Upgrade Safe, upgrade batch) ===");
         executeGnosisTransactionBundle(upExecute);
         require(up.isOperationDone(upId), "upgrade batch not done after execute");
         console.log("=== Simulating execute (Admin Timelock Safe, operating batch) ===");
@@ -180,6 +185,7 @@ contract RoleRegateProd3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCode
 
         _assertOptimismEndState();
         _probeOptimismBehaviour();
+        if (stockMigrationFixed) _probeStandInMigration();
 
         console.log("");
         console.log("  [OK] data provider, CashModuleSetters, LendGateway and LiquidUSDLiquifierOP upgraded");
@@ -219,14 +225,119 @@ contract RoleRegateProd3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCode
         opPayloads.push(abi.encodeCall(MidasModule.addMidasVaults, (addTokens, addDeposits, addRedemptions)));
     }
 
-    /// @dev The new LendGateway only pays a withdrawal to the safe or a settlement dispatcher. StockMigrationModule
-    ///      withdraws a safe's supplied stand-in to itself, so upgrading while a stand-in is still supplied strands
-    ///      those positions on the stand-in (migrateMany skips them). Requires every stand-in with a live swap pair to
-    ///      have zero supplied on the Spoke. ALLOW_UNMIGRATED_STAND_INS=true simulates anyway; never sign such a run.
-    function _requireStandInsMigrated() internal view {
+    /// @dev The new LendGateway only pays a withdrawal to the safe, a settlement dispatcher or (borrows) the DebtManager.
+    ///      The live StockMigrationModule withdraws a safe's supplied stand-in to itself, so this upgrade has to execute
+    ///      after 3CP-788 moves the module to the implementation that withdraws to the safe. On chain 3CP-788 schedules
+    ///      first (Upgrade Safe nonce 11, this batch 12). If it is not scheduled on the fork, this schedules it as the
+    ///      Upgrade Safe before this 3CP's schedules, deploying its implementation on the fork if it is not on chain.
+    function _scheduleStockMigrationFix() internal {
+        if (_impl(STOCK_MIGRATION_MODULE) == STOCK_MIGRATION_FIXED_IMPL || _suppliedStandIns() == 0) return;
+        _ensureStockMigrationFixedImpl();
+        TimelockController up = TimelockController(payable(UPGRADE_TIMELOCK));
+        (address[] memory t, uint256[] memory v, bytes[] memory p) = _stockMigrationFixBatch();
+        require(up.hashOperationBatch(t, v, p, TL_PREDECESSOR, STOCK_MIGRATION_FIX_SALT) == STOCK_MIGRATION_FIX_OP_ID, "3CP-788 operation id moved");
+        if (up.isOperation(STOCK_MIGRATION_FIX_OP_ID)) return;
+        vm.prank(UPGRADE_SAFE);
+        up.scheduleBatch(t, v, p, TL_PREDECESSOR, STOCK_MIGRATION_FIX_SALT, UPGRADE_DELAY);
+        console.log("  scheduled 3CP-788 on the fork (Upgrade Safe), ahead of this 3CP");
+    }
+
+    /// @dev Called right before this execute. Requires StockMigrationModule on the fixed implementation, executing
+    ///      3CP-788 on the fork first if it is scheduled and has not run (on chain it is Upgrade Safe nonce 13, this
+    ///      execute 14). Returns whether the module is on the fixed implementation; with no stand-in supplied on the
+    ///      Spoke the fix is not needed and it passes either way.
+    function _requireStockMigrationFix() internal returns (bool) {
+        if (_impl(STOCK_MIGRATION_MODULE) == STOCK_MIGRATION_FIXED_IMPL) {
+            console.log("  [OK] StockMigrationModule on the withdraw-to-safe implementation (3CP-788 executed)");
+            return true;
+        }
+        if (_suppliedStandIns() == 0) {
+            console.log("  [OK] no stand-in left supplied on the Spoke; 3CP-788 not needed for this upgrade");
+            return false;
+        }
+        TimelockController up = TimelockController(payable(UPGRADE_TIMELOCK));
+        require(up.isOperationReady(STOCK_MIGRATION_FIX_OP_ID), "stand-ins still supplied and 3CP-788 is not ready to execute: it must execute before this");
+        (address[] memory t, uint256[] memory v, bytes[] memory p) = _stockMigrationFixBatch();
+        vm.prank(UPGRADE_SAFE);
+        up.executeBatch(t, v, p, TL_PREDECESSOR, STOCK_MIGRATION_FIX_SALT);
+        require(_impl(STOCK_MIGRATION_MODULE) == STOCK_MIGRATION_FIXED_IMPL, "3CP-788 did not upgrade StockMigrationModule");
+        console.log("  [OK] executed 3CP-788 on the fork: StockMigrationModule upgraded before this execute");
+        return true;
+    }
+
+    /// @dev 3CP-788's upgrade-timelock batch: StockMigrationModule.upgradeToAndCall(fixed impl, "")
+    function _stockMigrationFixBatch() internal pure returns (address[] memory t, uint256[] memory v, bytes[] memory p) {
+        t = new address[](1);
+        t[0] = STOCK_MIGRATION_MODULE;
+        v = new uint256[](1);
+        p = new bytes[](1);
+        p[0] = abi.encodeCall(UUPSUpgradeable.upgradeToAndCall, (STOCK_MIGRATION_FIXED_IMPL, ""));
+    }
+
+    /// @dev 3CP-788's implementation must be deployed before it can execute. If it is not on chain yet, deploys it on the
+    ///      fork only, from this tree's StockMigrationModule (present once cash-v3 #376 is merged in).
+    function _ensureStockMigrationFixedImpl() internal {
+        if (STOCK_MIGRATION_FIXED_IMPL.code.length != 0) return;
+        bytes memory code;
+        try vm.getCode("StockMigrationModule.sol:StockMigrationModule") returns (bytes memory c) {
+            code = c;
+        } catch {
+            revert("3CP-788 implementation not deployed, and this tree has no StockMigrationModule (cash-v3 #376) to deploy it on the fork");
+        }
+        console.log("WARNING: 3CP-788 implementation not deployed on-chain yet; deploying it on the fork only");
+        vm.startPrank(DEPLOYER.getDeployers()[0]);
+        _create3(STOCK_MIGRATION_FIXED_IMPL_SALT, code, abi.encode(OP_DATA_PROVIDER));
+        vm.stopPrank();
+        require(STOCK_MIGRATION_FIXED_IMPL.code.length != 0, "3CP-788 implementation salt does not land on the pin");
+    }
+
+    /// @dev After both upgrades a supplied stand-in still migrates: for each stand-in the keeper migrates the first
+    ///      sample safe that still supplies it, and the new LendGateway pays that withdrawal to the safe.
+    function _probeStandInMigration() internal {
+        (address[] memory tokens,) = _standIns();
+        (, bytes memory roleRet) = STOCK_MIGRATION_MODULE.staticcall(abi.encodeWithSignature("ETHER_FI_WALLET_ROLE()"));
+        address keeper = RoleRegistry(OP_ROLE_REGISTRY).roleHolders(abi.decode(roleRet, (bytes32)))[0];
+        address[] memory safes = _migrationSampleSafes();
+        for (uint256 i = 0; i < tokens.length; ++i) {
+            bool done;
+            for (uint256 j = 0; j < safes.length && !done; ++j) {
+                done = _migrateOne(keeper, safes[j], tokens[i]);
+            }
+            require(done, "no sample safe still supplies this stand-in; set MIGRATION_SAMPLE_SAFES");
+        }
+        console.log("  [OK] supplied stand-ins migrate through the new LendGateway, withdrawn to the safe");
+    }
+
+    function _migrateOne(address keeper, address safe, address standIn) internal returns (bool) {
+        LendGateway gw = LendGateway(OP_LEND_GATEWAY);
+        uint256 supplied = gw.suppliedOf(safe, standIn);
+        if (supplied == 0) return false;
+        vm.expectCall(OP_LEND_GATEWAY, abi.encodeCall(LendGateway.withdraw, (safe, standIn, supplied, safe)));
+        vm.prank(keeper);
+        (bool ok,) = STOCK_MIGRATION_MODULE.call(abi.encodeWithSignature("migrate(address,address)", safe, standIn));
+        require(ok, "StockMigrationModule.migrate reverted after the upgrade");
+        require(gw.suppliedOf(safe, standIn) <= 1, "stand-in still supplied after migrate");
+        console.log("  migrated", safe, standIn, supplied);
+        return true;
+    }
+
+    /// @dev The largest supplied stand-in positions on 2026-12-07 (the same safes 3CP-788's script samples).
+    ///      MIGRATION_SAMPLE_SAFES replaces the list.
+    function _migrationSampleSafes() internal view returns (address[] memory safes) {
+        safes = vm.envOr("MIGRATION_SAMPLE_SAFES", ",", new address[](0));
+        if (safes.length != 0) return safes;
+        safes = new address[](6);
+        safes[0] = 0x217eE52Ad096D5e8b04D83993621020eA3ab1eE1; // iwSPYx
+        safes[1] = 0x068aa75bA1955B2D69C63A8dE6Df4fEfFc406883; // iwSPYx
+        safes[2] = 0x366DEb3f5845d219c351a8200fd2c77A3Ae08bD5; // iwQQQx
+        safes[3] = 0x59186BF96CBb926213acbFE13D877E81fbcf4E26; // iwQQQx
+        safes[4] = 0x40BFfD725c7f7a9C396fcBa09A689c307559BB04; // iwTBLLx
+        safes[5] = 0x46879ed203aF5784133aDd0149FeaDeB00c6dd05; // iwTBLLx
+    }
+
+    /// @dev Total stand-in supplied on the Spoke across the stand-ins with a StockMigrationModule swap pair
+    function _suppliedStandIns() internal view returns (uint256 total) {
         (address[] memory tokens, uint256[] memory ids) = _standIns();
-        bool allow = vm.envOr("ALLOW_UNMIGRATED_STAND_INS", false);
-        bool pending;
         for (uint256 i = 0; i < tokens.length; ++i) {
             (bool okHub, bytes memory hubRet) = AAVE_HUB.staticcall(abi.encodeWithSignature("getAssetUnderlyingAndDecimals(uint256)", ids[i]));
             require(okHub && abi.decode(hubRet, (address)) == tokens[i], "stand-in reserve id does not match the Hub asset");
@@ -235,17 +346,9 @@ contract RoleRegateProd3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCode
             (bool okSup, bytes memory supRet) = AAVE_SPOKE.staticcall(abi.encodeWithSignature("getReserveSuppliedAssets(uint256)", ids[i]));
             require(okSup, "Spoke supplied read failed");
             uint256 supplied = abi.decode(supRet, (uint256));
-            if (supplied != 0) {
-                pending = true;
-                console.log("  stand-in still supplied (wei):", tokens[i], supplied);
-            }
+            if (supplied != 0) console.log("  stand-in still supplied (wei):", tokens[i], supplied);
+            total += supplied;
         }
-        if (!pending) {
-            console.log("  [OK] no stand-in left to migrate on the Spoke");
-            return;
-        }
-        require(allow, "stand-ins still supplied: finish the StockMigrationModule migration first (or ALLOW_UNMIGRATED_STAND_INS=true to simulate only)");
-        console.log("WARNING: stand-ins still supplied; simulating only, these bundles are not signable yet");
     }
 
     /// @dev The operating timelock can only add a token the new module has never had, and only a vault pair whose
