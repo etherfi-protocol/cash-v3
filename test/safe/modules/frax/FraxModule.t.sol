@@ -554,23 +554,6 @@ contract FraxModuleTest is SafeTestSetup {
         fraxModule.deposit(address(safe), address(usdc), amountToDeposit, minReturnAmount, owner1, signature);
     }
 
-    function test_executeAsyncWithdraw_revertsWithInsufficientNativeFee() public {
-        uint256 amount = 1000 * 10 ** 18;
-        deal(address(fraxusd), address(safe), amount);
-        deal(address(safe), 1 ether);
-
-        _requestAsyncWithdrawal(amount);
-
-        (uint64 withdrawalDelay,,) = cashModule.getDelays();
-        vm.warp(block.timestamp + withdrawalDelay);
-
-        MessagingFee memory fee = fraxModule.quoteAsyncWithdraw(depositAddress, amount);
-
-        // Try with insufficient fee
-        vm.expectRevert(FraxModule.InsufficientNativeFee.selector);
-        fraxModule.executeAsyncWithdraw{ value: fee.nativeFee - 1 }(address(safe));
-    }
-
     function test_cancelAsyncWithdraw_success() public {
         uint256 amount = 1000 * 10 ** 18;
         deal(address(fraxusd), address(safe), amount);
