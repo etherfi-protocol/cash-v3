@@ -52,7 +52,7 @@ import { RoleRegateProdConfig } from "./RoleRegateProdConfig.sol";
 ///         withdrawal (exit to Ethereum through the Frax remote hop) needs it, and the remote hop is paused with
 ///         fraxUSD not an approved OFT, so that path is unusable. Sync deposit and withdraw do not need it.
 ///
-///         Ethereum (1), governance Safe on the 2-day upgrade timelock (owner of the trading RoleRegistry):
+///         Ethereum (1), Upgrade Safe on the 2-day upgrade timelock (owner of the trading RoleRegistry):
 ///             schedule  upgradeTimelock.scheduleBatch
 ///             execute   upgradeTimelock.executeBatch (not before 2 days after the schedule executes)
 ///             a. trading EtherFiDataProvider.upgradeToAndCall(new impl)
@@ -487,7 +487,7 @@ contract RoleRegateProd3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCode
         EtherFiDataProvider dp = EtherFiDataProvider(ETH_DATA_PROVIDER);
 
         _checkTimelock(UPGRADE_TIMELOCK, UPGRADE_DELAY);
-        _requireProposerExecutor(UPGRADE_TIMELOCK, GOVERNANCE_SAFE);
+        _requireProposerExecutor(UPGRADE_TIMELOCK, UPGRADE_SAFE);
         require(registry.owner() == UPGRADE_TIMELOCK, "trading RoleRegistry owner is not the upgrade timelock");
         require(_impl(ETH_DATA_PROVIDER) == OLD_ETH_DP_IMPL, "trading data provider not on the expected live impl");
         require(dp.isDefaultModule(OLD_DEPOSIT_MODULE), "old deposit module is not a default module");
@@ -507,15 +507,15 @@ contract RoleRegateProd3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCode
         TimelockController tl = TimelockController(payable(UPGRADE_TIMELOCK));
         bytes32 id = tl.hashOperationBatch(targets, new uint256[](targets.length), payloads, TL_PREDECESSOR, TL_SALT_ETH_UPGRADE);
         require(!tl.isOperation(id), "operation already scheduled");
-        (string memory schedulePath, string memory executePath) = _writeBundles(GOVERNANCE_SAFE, UPGRADE_TIMELOCK, targets, payloads, UPGRADE_DELAY, TL_SALT_ETH_UPGRADE, "eth-upgrade");
+        (string memory schedulePath, string memory executePath) = _writeBundles(UPGRADE_SAFE, UPGRADE_TIMELOCK, targets, payloads, UPGRADE_DELAY, TL_SALT_ETH_UPGRADE, "eth-upgrade");
 
-        _expectRevert(GOVERNANCE_SAFE, ETH_DATA_PROVIDER, payloads[0], "governance Safe upgraded the trading data provider directly");
+        _expectRevert(UPGRADE_SAFE, ETH_DATA_PROVIDER, payloads[0], "Upgrade Safe upgraded the trading data provider directly");
 
-        console.log("=== Simulating schedule (governance Safe) ===");
+        console.log("=== Simulating schedule (Upgrade Safe) ===");
         executeGnosisTransactionBundle(schedulePath);
         require(tl.isOperationPending(id) && !tl.isOperationReady(id), "operation not pending after schedule");
         vm.warp(block.timestamp + OPERATING_DELAY + 1);
-        _expectRevert(GOVERNANCE_SAFE, UPGRADE_TIMELOCK, _executeData(targets, payloads, TL_SALT_ETH_UPGRADE), "executeBatch succeeded after only 8 hours");
+        _expectRevert(UPGRADE_SAFE, UPGRADE_TIMELOCK, _executeData(targets, payloads, TL_SALT_ETH_UPGRADE), "executeBatch succeeded after only 8 hours");
         vm.warp(block.timestamp + UPGRADE_DELAY);
         require(tl.isOperationReady(id), "operation not ready after 2 days");
         _replayBundles("BETWEEN_BUNDLES");
@@ -523,7 +523,7 @@ contract RoleRegateProd3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCode
         whitelistedBefore = dp.getWhitelistedModules().length;
         defaultsBefore = dp.getDefaultModules().length;
 
-        console.log("=== Simulating execute (governance Safe) ===");
+        console.log("=== Simulating execute (Upgrade Safe) ===");
         executeGnosisTransactionBundle(executePath);
         require(tl.isOperationDone(id), "operation not done after execute");
 

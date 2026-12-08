@@ -13,13 +13,10 @@ pragma solidity ^0.8.28;
 abstract contract RoleRegateProdConfig {
     // ─────────────────────────────── governance ───────────────────────────────
 
-    /// @dev Governance Safe, proposer and executor on the 2-day upgrade timelock on both chains. Signs the Ethereum batch.
-    address internal constant GOVERNANCE_SAFE = 0xA6cf33124cb342D1c604cAC87986B965F428AAC4;
-    /// @dev Upgrade Safe, proposer and executor on the 2-day upgrade timelock. Signs the Optimism upgrade batch, so it
-    ///      queues in one nonce sequence with the StockMigrationModule fix (3CP-788) that has to execute first.
+    /// @dev Upgrade Safe, proposer and executor on the 2-day upgrade timelock. Signs both batches (on Ethereum since
+    ///      3CP-782 granted it the roles there). On Optimism it queues in one nonce sequence with the
+    ///      StockMigrationModule fix (3CP-788), which has to execute first.
     address internal constant UPGRADE_SAFE = 0xBAf0E1af05c5ab8Bb709d13e1B6DeDd53b492588;
-    /// @dev Admin Timelock Safe (OP), proposer and executor on the 8-hour operating timelock
-    address internal constant ADMIN_TIMELOCK_SAFE = 0x47992A4E7920EE57eb3dD06131C1a086963b240B;
     /// @dev Owns the cash RoleRegistry (OP) and the trading RoleRegistry (Ethereum)
     address internal constant UPGRADE_TIMELOCK = 0x9106cD76E10Ac60D1dd16144243416EbD2C64434;
     /// @dev Sole ADMIN_TIMELOCK_ROLE holder on the cash RoleRegistry (OP)
