@@ -34,7 +34,7 @@ interface ILendGatewayDrivers {
 ///         3CP-789 (cash-v3 #356) enabled new Frax and Midas modules on Optimism and a new TradingSafe Liquid deposit
 ///         module on Ethereum next to the live ones. Once cash-be and the indexer use the new addresses (COR-2160),
 ///         this removes the old ones. All calls are ADMIN_TIMELOCK_ROLE calls after the re-gating, so both chains go
-///         through the 8 hour operating timelock, signed by the Cash Admin Safe (proposer and executor there).
+///         through the 8 hour operating timelock, signed by the Admin Timelock Safe (proposer and executor there, and on no other timelock).
 ///
 ///         Optimism (10), one scheduleBatch + executeBatch, in order:
 ///           a. LendGateway.setDriver(old Frax, false)
@@ -58,7 +58,7 @@ interface ILendGatewayDrivers {
 ///     scripts/module-retirement/RetireRegateModules3CP.s.sol --rpc-url $MAINNET_RPC
 ///   REGATE_EXECUTE is only needed while the 3CP-789 execute has not happened on chain.
 contract RetireRegateModules3CP is GnosisHelpers, Utils {
-    address internal constant SAFE = 0xA6cf33124cb342D1c604cAC87986B965F428AAC4; // Cash Admin Safe, both chains
+    address internal constant SAFE = 0x47992A4E7920EE57eb3dD06131C1a086963b240B; // Admin Timelock Safe, both chains
     address internal constant OPERATING_TIMELOCK = 0x9AEb8eaa982084219d1A938D8F7B5040a1d47849; // both chains
     address internal constant UPGRADE_TIMELOCK = 0x9106cD76E10Ac60D1dd16144243416EbD2C64434; // both chains
     uint256 internal constant OPERATING_DELAY = 8 hours;
