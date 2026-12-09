@@ -15,6 +15,7 @@ import { CashbackDistributor } from "../../src/cashback-distributor/CashbackDist
 import { EnsoSwapModule } from "../../src/enso/EnsoSwapModule.sol";
 import { AaveV4Lens } from "../../src/lens/AaveV4Lens.sol";
 import { SafeErc1271Lib } from "../../src/libraries/SafeErc1271Lib.sol";
+import { StockMigrationModule } from "../../src/migration/StockMigrationModule.sol";
 import { CashLiquidationHelper } from "../../src/modules/cash/CashLiquidationHelper.sol";
 import { CCTPModule } from "../../src/modules/cctp/CCTPModule.sol";
 import { MidasLiquifierModule } from "../../src/modules/etherfi/MidasLiquifierModule.sol";
@@ -466,6 +467,18 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode {
         }
         vm.etch(local, code);
         _verify("SafeErc1271Lib", _cash("SafeErc1271Lib"), local);
+    }
+
+    // ---- Pending upgrade: StockMigrationModule withdraw-to-safe (cash-v3 #376) ----
+    // The implementation scripts/xstocks-op/StockMigrationWithdrawFix3CP.s.sol deploys at a pinned CREATE3 address.
+    // Skipped until it is deployed. Once the 3CP executes, add a check on the proxy's implementation and drop this.
+
+    address constant PENDING_STOCK_MIGRATION_IMPL = 0xa8f3FF7eeFfd180Ac181c563d08C16dBA3EA7941;
+
+    function test_verifyBytecode_pending_StockMigrationModule() public {
+        vm.skip(PENDING_STOCK_MIGRATION_IMPL.code.length == 0);
+        address local = address(new StockMigrationModule(dataProviderProxy));
+        _verify("pending StockMigrationModule", PENDING_STOCK_MIGRATION_IMPL, local);
     }
 
     // ---- Helpers ----
