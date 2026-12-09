@@ -110,6 +110,19 @@ contract StockMigrationModuleGatewayTest is CashGatewayTestSetup {
         assertEq(gw.healthFactor(address(safe)), healthBefore, "health factor moved");
     }
 
+    /// The supplied leg withdraws the stand-in to the safe, never to the module, so a gateway that pays
+    /// withdrawals only to the safe or a settlement dispatcher still lets the migration through.
+    function test_migrate_suppliedPosition_withdrawsToSafe() public {
+        _buildGatewayPosition(address(safe), address(standIn), SUPPLIED, address(usdc), DEBT);
+
+        vm.expectCall(address(gw), abi.encodeCall(gw.withdraw, (address(safe), address(standIn), SUPPLIED, address(safe))));
+        vm.prank(keeper);
+        module.migrate(address(safe), address(standIn));
+
+        assertEq(standIn.balanceOf(address(safe)), 0, "stand-in left in the safe");
+        assertEq(standIn.balanceOf(address(module)), SUPPLIED, "stand-in not collected");
+    }
+
     /// Loose stand-in is swapped and the wrapper is supplied to the gateway.
     function test_migrate_looseBalance_resuppliesWrapper() public {
         deal(address(standIn), address(safe), LOOSE);
