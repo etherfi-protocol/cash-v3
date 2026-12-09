@@ -16,11 +16,11 @@ jobs:
       id-token: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive
       - name: Install Foundry
-        uses: foundry-rs/foundry-toolchain@v1
+        uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1
         with:
           version: nightly
       - name: Install forge dependencies
@@ -28,7 +28,7 @@ jobs:
       - name: Patch code
         run: ./certora/scripts/patch.sh
       - name: Run Certora pipeline
-        uses: Certora/certora-run-action@v2.3.0
+        uses: Certora/certora-run-action@8ab69fbafee5890bb3c3ca00eefb5cae54dab938 # v2.3.0
         with:
           configurations: |-
             certora/confs/CashModuleCore.conf --rule "p03"
