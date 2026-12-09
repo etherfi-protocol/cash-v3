@@ -7,6 +7,7 @@ import { UpgradeableBeacon } from "@openzeppelin/contracts/proxy/beacon/Upgradea
 import { stdJson } from "forge-std/StdJson.sol";
 import { Test, console } from "forge-std/Test.sol";
 
+import { RoleRegateProdConfig } from "../../scripts/role-regate/RoleRegateProdConfig.sol";
 import { ChainConfig } from "../utils/Utils.sol";
 import { TradingStackBytecode } from "./TradingStackBytecode.sol";
 
@@ -55,7 +56,12 @@ import { TopUpDest } from "../../src/top-up/TopUpDest.sol";
 ///
 /// Usage:
 ///   TEST_CHAIN=10 forge test --match-contract VerifyOPMainnetBytecode -vv
-contract VerifyOPMainnetBytecode is TradingStackBytecode {
+contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
+    /// @dev The Optimism trading data provider shares the Cash data provider's pre-re-gating implementation
+    function _tradingDataProviderPreRegate(address impl) internal pure override returns (bool) {
+        return impl == OLD_OP_DP_IMPL;
+    }
+
     // Deployed proxy addresses from deployments.json
     address dataProviderProxy;
     address roleRegistryProxy;
@@ -173,6 +179,7 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode {
     // ---- Core infrastructure ----
 
     function test_verifyBytecode_EtherFiDataProvider() public {
+        vm.skip(dataProviderImpl == OLD_OP_DP_IMPL); // pre-rollout: the pending check covers the new impl
         address local = address(new EtherFiDataProvider());
         _verify("EtherFiDataProvider", dataProviderImpl, local);
     }
@@ -209,6 +216,7 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode {
     }
 
     function test_verifyBytecode_CashModuleSetters() public {
+        vm.skip(cashModuleSettersImpl == OLD_SETTERS); // pre-rollout: the pending check covers the new setters
         address local = address(new CashModuleSetters(dataProviderProxy));
         _verify("CashModuleSetters", cashModuleSettersImpl, local);
     }
@@ -328,6 +336,7 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode {
     }
 
     function test_verifyBytecode_FraxModule() public {
+        vm.skip(fraxModule == OLD_FRAX); // the pre-re-gating module stays enabled; the pending check covers the new one
         address local = address(new FraxModule(dataProviderProxy, cc.fraxusd, cc.fraxCustodian, cc.fraxRemoteHop));
         _verify("FraxModule", fraxModule, local);
     }
@@ -339,6 +348,7 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode {
 
     function test_verifyBytecode_LiquidUSDLiquifierModule() public {
         address liquifierImpl = _getImpl(liquidUsdLiquifierProxy);
+        vm.skip(liquifierImpl == OLD_LIQUIFIER_IMPL); // pre-rollout: the pending check covers the new impl
         address local = address(new LiquidUSDLiquifierOPModule(debtManagerProxy, dataProviderProxy));
         _verify("LiquidUSDLiquifierModule", liquifierImpl, local);
     }
@@ -357,6 +367,7 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode {
 
     function test_verifyBytecode_LendGateway() public {
         address gateway = _cash("LendGateway");
+        vm.skip(_getImpl(gateway) == OLD_GW_IMPL); // pre-rollout: the pending check covers the new impl
         address local = address(new LendGateway(dataProviderProxy, address(LendGateway(gateway).spoke())));
         _verify("LendGateway", _getImpl(gateway), local);
     }
@@ -375,6 +386,7 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode {
     }
 
     function test_verifyBytecode_MidasModule() public {
+        vm.skip(_cash("MidasModule") == OLD_MIDAS); // the pre-re-gating module stays enabled; the pending check covers the new one
         MidasModule live = MidasModule(_cash("MidasModule"));
         string[3] memory names = ["liquidReserve", "liquidEUR", "liquidRWA"];
         uint256 count;
@@ -466,6 +478,42 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode {
         }
         vm.etch(local, code);
         _verify("SafeErc1271Lib", _cash("SafeErc1271Lib"), local);
+    }
+
+    // ---- Pending upgrade: role re-gating (cash-v3 #356) ----
+    // Deployed but not yet behind the proxies or registered on the data provider; the 3CP in
+    // scripts/role-regate does that. These check the pinned addresses directly. Once the 3CP executes and
+    // deployments.json points at the new modules, the checks above cover them and these can go.
+
+    function test_verifyBytecode_pending_EtherFiDataProvider() public {
+        address local = address(new EtherFiDataProvider());
+        _verify("pending EtherFiDataProvider", OP_DP_IMPL, local);
+    }
+
+    function test_verifyBytecode_pending_CashModuleSetters() public {
+        address local = address(new CashModuleSetters(dataProviderProxy));
+        _verify("pending CashModuleSetters", NEW_SETTERS, local);
+    }
+
+    function test_verifyBytecode_pending_LendGateway() public {
+        address local = address(new LendGateway(dataProviderProxy, AAVE_SPOKE));
+        _verify("pending LendGateway", NEW_GW_IMPL, local);
+    }
+
+    function test_verifyBytecode_pending_LiquidUSDLiquifierModule() public {
+        address local = address(new LiquidUSDLiquifierOPModule(debtManagerProxy, dataProviderProxy));
+        _verify("pending LiquidUSDLiquifierModule", NEW_LIQUIFIER_IMPL, local);
+    }
+
+    function test_verifyBytecode_pending_FraxModule() public {
+        address local = address(new FraxModule(dataProviderProxy, FRAXUSD, FRAX_CUSTODIAN, FRAX_REMOTE_HOP));
+        _verify("pending FraxModule", NEW_FRAX, local);
+    }
+
+    function test_verifyBytecode_pending_MidasModule() public {
+        (address[] memory tokens, address[] memory deposits, address[] memory redemptions) = _midasArgs();
+        address local = address(new MidasModule(dataProviderProxy, tokens, deposits, redemptions));
+        _verify("pending MidasModule", NEW_MIDAS, local);
     }
 
     // ---- Helpers ----
