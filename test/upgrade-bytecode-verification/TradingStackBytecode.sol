@@ -30,12 +30,17 @@ abstract contract TradingStackBytecode is ContractCodeChecker, Utils {
         return stdJson.readAddress(trading, string.concat(".", key));
     }
 
+    /// @dev True while the trading data provider is still on its implementation from before the cash-v3 #356 re-gating,
+    ///      which this source no longer builds; each chain names that implementation.
+    function _tradingDataProviderPreRegate(address impl) internal view virtual returns (bool);
+
     function test_verifyBytecode_TradingRoleRegistry() public {
         address local = address(new RoleRegistry(_tradingAddr("EtherFiDataProvider")));
         _verify("trading RoleRegistry", _getImpl(_tradingAddr("RoleRegistry")), local);
     }
 
     function test_verifyBytecode_TradingEtherFiDataProvider() public {
+        vm.skip(_tradingDataProviderPreRegate(_getImpl(_tradingAddr("EtherFiDataProvider"))));
         address local = address(new EtherFiDataProvider());
         _verify("trading EtherFiDataProvider", _getImpl(_tradingAddr("EtherFiDataProvider")), local);
     }
