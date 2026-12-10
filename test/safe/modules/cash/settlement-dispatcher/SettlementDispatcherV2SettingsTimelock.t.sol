@@ -28,7 +28,8 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
         SetRefundWallet,
         SetFraxConfig,
         SetMidasRedemptionVault,
-        SetLiquidAssetWithdrawQueue
+        SetLiquidAssetWithdrawQueue,
+        SetRefundTransferBlocked
     }
 
     bytes32 constant SETTINGS_TIMELOCK_ROLE = keccak256("SETTLEMENT_DISPATCHER_TIMELOCK_ROLE");
@@ -106,6 +107,10 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
         _assertSettingsTimelockOnly(AdminFn.SetCCTPConfig);
     }
 
+    function test_setRefundTransferBlocked_onRainAndReap_onlySettingsTimelock() public {
+        _assertSettingsTimelockOnly(AdminFn.SetRefundTransferBlocked);
+    }
+
     // ═══════════════════════════════════════════════════════════════
     //          RAIN AND REAP: ADMIN TIMELOCK FUNCTIONS
     // ═══════════════════════════════════════════════════════════════
@@ -164,6 +169,10 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
 
     function test_setLiquidAssetWithdrawQueue_onPixAndCardOrder_onlyAdminTimelock() public {
         _assertAdminTimelockOnlyOnPixAndCardOrder(AdminFn.SetLiquidAssetWithdrawQueue);
+    }
+
+    function test_setRefundTransferBlocked_onPixAndCardOrder_onlyAdminTimelock() public {
+        _assertAdminTimelockOnlyOnPixAndCardOrder(AdminFn.SetRefundTransferBlocked);
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -257,6 +266,12 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
             d.setMidasRedemptionVault(address(token), target);
         } else if (fn == AdminFn.SetLiquidAssetWithdrawQueue) {
             d.setLiquidAssetWithdrawQueue(target, boringQueue);
+        } else if (fn == AdminFn.SetRefundTransferBlocked) {
+            address[] memory tokens = new address[](1);
+            tokens[0] = address(token);
+            bool[] memory blocked = new bool[](1);
+            blocked[0] = true;
+            d.setRefundTransferBlocked(tokens, blocked);
         }
     }
 
@@ -279,6 +294,8 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
             assertEq(d.getMidasRedemptionVault(address(token)), target, "midas vault");
         } else if (fn == AdminFn.SetLiquidAssetWithdrawQueue) {
             assertEq(d.getLiquidAssetWithdrawQueue(target), boringQueue, "liquid queue");
+        } else if (fn == AdminFn.SetRefundTransferBlocked) {
+            assertTrue(d.isRefundTransferBlocked(address(token)), "refund transfer blocked");
         }
     }
 }

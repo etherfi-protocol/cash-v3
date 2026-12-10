@@ -33,6 +33,7 @@ contract SettlementDispatcherV2StorageLayoutTest is Test {
     uint256 constant CCTP_TOKEN_MESSENGER_AND_DOMAIN_SLOT = 9;
     uint256 constant CCTP_MAX_FEE_SLOT = 10;
     uint256 constant CCTP_MIN_FINALITY_THRESHOLD_SLOT = 11;
+    uint256 constant REFUND_TRANSFER_BLOCKED_SLOT = 12;
 
     SettlementDispatcherV2 dispatcher;
 
@@ -104,6 +105,20 @@ contract SettlementDispatcherV2StorageLayoutTest is Test {
         assertEq(uint256(cctpWord), uint256(uint160(cctpTokenMessenger)) | (uint256(CCTP_DOMAIN) << 160), "cctpTokenMessenger and domain");
         assertEq(uint256(vm.load(address(dispatcher), _slot(CCTP_MAX_FEE_SLOT))), CCTP_MAX_FEE, "cctpMaxFee");
         assertEq(uint256(vm.load(address(dispatcher), _slot(CCTP_MIN_FINALITY_THRESHOLD_SLOT))), CCTP_MIN_FINALITY, "cctpMinFinalityThreshold");
+    }
+
+    function test_storageLayout_refundTransferBlockedIsAppendedAfterLastField() public {
+        _writeAllFields();
+
+        address[] memory tokens = new address[](1);
+        tokens[0] = token;
+        bool[] memory blocked = new bool[](1);
+        blocked[0] = true;
+        vm.prank(admin);
+        dispatcher.setRefundTransferBlocked(tokens, blocked);
+
+        assertEq(uint256(vm.load(address(dispatcher), _mappingSlot(token, REFUND_TRANSFER_BLOCKED_SLOT))), 1, "refundTransferBlocked");
+        assertEq(uint256(vm.load(address(dispatcher), _slot(CCTP_MIN_FINALITY_THRESHOLD_SLOT))), CCTP_MIN_FINALITY, "cctpMinFinalityThreshold unchanged");
     }
 
     function _writeAllFields() internal {

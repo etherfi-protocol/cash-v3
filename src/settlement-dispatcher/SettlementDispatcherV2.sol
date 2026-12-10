@@ -117,6 +117,8 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
         uint256 cctpMaxFee;
         /// @notice CCTP minimum finality threshold
         uint32 cctpMinFinalityThreshold;
+        /// @notice Tokens that transferFundsToRefundWallet must not move
+        mapping(address token => bool blocked) refundTransferBlocked;
     }
 
     /**
@@ -192,6 +194,13 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
      * @param refundWallet Address of the refund wallet that was set
      */
     event RefundWalletSet(address indexed refundWallet);
+
+    /**
+     * @notice Emitted when a token is added to or removed from the refund transfer blocklist
+     * @param token Address of the token (ETH for native ETH)
+     * @param blocked True if transferFundsToRefundWallet must reject the token
+     */
+    event RefundTransferBlockedSet(address indexed token, bool blocked);
 
     /**
      * @notice Emitted when Frax config is set
@@ -311,6 +320,11 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
      * @notice Thrown when refund wallet is not set and trying to transfer to refund wallet
      */
     error RefundWalletNotSet();
+
+    /**
+     * @notice Thrown when transferring a token on the refund transfer blocklist to the refund wallet
+     */
+    error RefundTransferBlocked();
 
     /**
      * @notice Thrown when the return amount is less than min return
@@ -494,6 +508,34 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     }
 
     /**
+     * @notice Adds tokens to or removes them from the refund transfer blocklist
+     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
+     * @param tokens Array of token addresses to configure (ETH for native ETH)
+     * @param blocked Array of flags; true blocks transferFundsToRefundWallet for the token, false unblocks it
+     * @custom:throws ArrayLengthMismatch If arrays have different lengths
+     * @custom:throws InvalidValue If any token is address(0)
+     */
+    function setRefundTransferBlocked(address[] calldata tokens, bool[] calldata blocked) external onlySettingsTimelock {
+        if (tokens.length != blocked.length) revert ArrayLengthMismatch();
+        SettlementDispatcherV2Storage storage $ = _getSettlementDispatcherV2Storage();
+        for (uint256 i = 0; i < tokens.length;) {
+            if (tokens[i] == address(0)) revert InvalidValue();
+            $.refundTransferBlocked[tokens[i]] = blocked[i];
+            emit RefundTransferBlockedSet(tokens[i], blocked[i]);
+            unchecked { ++i; }
+        }
+    }
+
+    /**
+     * @notice Returns whether transferFundsToRefundWallet rejects a token
+     * @param token Address of the token to query (ETH for native ETH)
+     * @return True if the token is on the refund transfer blocklist
+     */
+    function isRefundTransferBlocked(address token) external view returns (bool) {
+        return _getSettlementDispatcherV2Storage().refundTransferBlocked[token];
+    }
+
+    /**
      * @notice Sets the Frax config for sync and async redeem
      * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE)
      * @param _fraxUsd Address of the Frax USD token
@@ -667,11 +709,13 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
      * @dev Only callable by addresses with SETTLEMENT_DISPATCHER_BRIDGER_ROLE
      * @param asset Address of the token to transfer 
      * @param amount Amount of tokens to transfer
+     * @custom:throws RefundTransferBlocked If the asset is on the refund transfer blocklist
      * @custom:throws RefundWalletNotSet If the refund wallet address is not set
      * @custom:throws CannotWithdrawZeroAmount If attempting to withdraw zero tokens or ETH
      * @custom:throws WithdrawFundsFailed If ETH transfer fails
      */
     function transferFundsToRefundWallet(address asset, uint256 amount) external nonReentrant onlyRole(SETTLEMENT_DISPATCHER_BRIDGER_ROLE) {
+        if (_getSettlementDispatcherV2Storage().refundTransferBlocked[asset]) revert RefundTransferBlocked();
         address refundWallet = getRefundWallet();
         if (refundWallet == address(0)) revert RefundWalletNotSet();
         amount = _withdrawFunds(asset, refundWallet, amount);
