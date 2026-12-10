@@ -4,13 +4,13 @@ pragma solidity ^0.8.28;
 import { Test } from "forge-std/Test.sol";
 
 import { UUPSProxy } from "../../../../../src/UUPSProxy.sol";
-import { UpgradeableProxy } from "../../../../../src/utils/UpgradeableProxy.sol";
-import { SettlementDispatcherV2 } from "../../../../../src/settlement-dispatcher/SettlementDispatcherV2.sol";
-import { RoleRegistry } from "../../../../../src/role-registry/RoleRegistry.sol";
-import { BinSponsor } from "../../../../../src/interfaces/ICashModule.sol";
 import { IBoringOnChainQueue } from "../../../../../src/interfaces/IBoringOnChainQueue.sol";
-import { Constants } from "../../../../../src/utils/Constants.sol";
+import { BinSponsor } from "../../../../../src/interfaces/ICashModule.sol";
 import { MockERC20 } from "../../../../../src/mocks/MockERC20.sol";
+import { RoleRegistry } from "../../../../../src/role-registry/RoleRegistry.sol";
+import { SettlementDispatcherV2 } from "../../../../../src/settlement-dispatcher/SettlementDispatcherV2.sol";
+import { Constants } from "../../../../../src/utils/Constants.sol";
+import { UpgradeableProxy } from "../../../../../src/utils/UpgradeableProxy.sol";
 
 /**
  * @notice Access control for the SettlementDispatcherV2 admin functions across every bin sponsor.
@@ -183,9 +183,7 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
         address impl = address(new SettlementDispatcherV2(sponsor, dataProvider));
         address[] memory emptyTokens = new address[](0);
         SettlementDispatcherV2.DestinationData[] memory emptyDest = new SettlementDispatcherV2.DestinationData[](0);
-        return SettlementDispatcherV2(payable(address(new UUPSProxy(
-            impl, abi.encodeWithSelector(SettlementDispatcherV2.initialize.selector, address(roleRegistry), emptyTokens, emptyDest)
-        ))));
+        return SettlementDispatcherV2(payable(address(new UUPSProxy(impl, abi.encodeWithSelector(SettlementDispatcherV2.initialize.selector, address(roleRegistry), emptyTokens, emptyDest)))));
     }
 
     function _assertSettingsTimelockOnly(AdminFn fn) internal {
@@ -245,16 +243,7 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
             address[] memory tokens = new address[](1);
             tokens[0] = address(token);
             SettlementDispatcherV2.DestinationData[] memory destDatas = new SettlementDispatcherV2.DestinationData[](1);
-            destDatas[0] = SettlementDispatcherV2.DestinationData({
-                destEid: 0,
-                destRecipient: recipient,
-                stargate: address(0),
-                useCanonicalBridge: false,
-                minGasLimit: 0,
-                isOFT: false,
-                remoteToken: address(0),
-                useCCTP: true
-            });
+            destDatas[0] = SettlementDispatcherV2.DestinationData({ destEid: 0, destRecipient: recipient, stargate: address(0), useCanonicalBridge: false, minGasLimit: 0, isOFT: false, remoteToken: address(0), useCCTP: true });
             d.setDestinationData(tokens, destDatas);
         } else if (fn == AdminFn.SetCCTPConfig) {
             d.setCCTPConfig(target, 0, 0, 2000);

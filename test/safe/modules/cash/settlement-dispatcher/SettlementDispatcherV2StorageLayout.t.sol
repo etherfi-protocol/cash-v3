@@ -4,10 +4,10 @@ pragma solidity ^0.8.28;
 import { Test } from "forge-std/Test.sol";
 
 import { UUPSProxy } from "../../../../../src/UUPSProxy.sol";
-import { SettlementDispatcherV2 } from "../../../../../src/settlement-dispatcher/SettlementDispatcherV2.sol";
-import { RoleRegistry } from "../../../../../src/role-registry/RoleRegistry.sol";
-import { BinSponsor } from "../../../../../src/interfaces/ICashModule.sol";
 import { IBoringOnChainQueue } from "../../../../../src/interfaces/IBoringOnChainQueue.sol";
+import { BinSponsor } from "../../../../../src/interfaces/ICashModule.sol";
+import { RoleRegistry } from "../../../../../src/role-registry/RoleRegistry.sol";
+import { SettlementDispatcherV2 } from "../../../../../src/settlement-dispatcher/SettlementDispatcherV2.sol";
 
 /**
  * @title SettlementDispatcherV2StorageLayoutTest
@@ -70,9 +70,7 @@ contract SettlementDispatcherV2StorageLayoutTest is Test {
         address impl = address(new SettlementDispatcherV2(BinSponsor.Reap, dataProvider));
         address[] memory emptyTokens = new address[](0);
         SettlementDispatcherV2.DestinationData[] memory emptyDest = new SettlementDispatcherV2.DestinationData[](0);
-        dispatcher = SettlementDispatcherV2(payable(address(new UUPSProxy(
-            impl, abi.encodeWithSelector(SettlementDispatcherV2.initialize.selector, address(roleRegistry), emptyTokens, emptyDest)
-        ))));
+        dispatcher = SettlementDispatcherV2(payable(address(new UUPSProxy(impl, abi.encodeWithSelector(SettlementDispatcherV2.initialize.selector, address(roleRegistry), emptyTokens, emptyDest)))));
 
         roleRegistry.grantRole(keccak256("ADMIN_TIMELOCK_ROLE"), admin);
         roleRegistry.grantRole(dispatcher.settingsTimelockRole(), admin);
@@ -127,16 +125,7 @@ contract SettlementDispatcherV2StorageLayoutTest is Test {
         address[] memory tokens = new address[](1);
         tokens[0] = token;
         SettlementDispatcherV2.DestinationData[] memory destDatas = new SettlementDispatcherV2.DestinationData[](1);
-        destDatas[0] = SettlementDispatcherV2.DestinationData({
-            destEid: DEST_EID,
-            destRecipient: destRecipient,
-            stargate: address(0),
-            useCanonicalBridge: false,
-            minGasLimit: 0,
-            isOFT: false,
-            remoteToken: address(0),
-            useCCTP: true
-        });
+        destDatas[0] = SettlementDispatcherV2.DestinationData({ destEid: DEST_EID, destRecipient: destRecipient, stargate: address(0), useCanonicalBridge: false, minGasLimit: 0, isOFT: false, remoteToken: address(0), useCCTP: true });
         dispatcher.setDestinationData(tokens, destDatas);
 
         dispatcher.setLiquidAssetWithdrawQueue(liquidAsset, boringQueue);
