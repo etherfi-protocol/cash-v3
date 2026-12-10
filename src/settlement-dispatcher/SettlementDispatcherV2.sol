@@ -55,6 +55,12 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     bytes32 public constant SETTLEMENT_DISPATCHER_BRIDGER_ROLE = keccak256("SETTLEMENT_DISPATCHER_BRIDGER_ROLE");
 
     /**
+     * @notice Role identifier for the timelock that controls withdrawals and settlement routing on Rain and Reap dispatchers
+     * @dev Required instead of ADMIN_TIMELOCK_ROLE by functions guarded with onlySettingsTimelock when binSponsor is Rain or Reap
+     */
+    bytes32 public constant SETTLEMENT_DISPATCHER_TIMELOCK_ROLE = keccak256("SETTLEMENT_DISPATCHER_TIMELOCK_ROLE");
+
+    /**
      * @notice Address of the OP Stack L2 Standard Bridge
      */
     address public constant L2_STANDARD_BRIDGE = 0x4200000000000000000000000000000000000010;
@@ -342,6 +348,15 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     error CCTPConfigNotSet();
 
     /**
+     * @dev Restricts access to SETTLEMENT_DISPATCHER_TIMELOCK_ROLE when binSponsor is Rain or Reap,
+     *      otherwise to the registry's ADMIN_TIMELOCK_ROLE
+     */
+    modifier onlySettingsTimelock() {
+        _checkSettingsTimelock();
+        _;
+    }
+
+    /**
      * @notice Constructor that disables initializers
      * @dev Cannot be called again after deployment (UUPS pattern)
      */
@@ -378,6 +393,35 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     }
 
     /**
+     * @notice Returns the role required by functions guarded with onlySettingsTimelock on this dispatcher
+     * @return SETTLEMENT_DISPATCHER_TIMELOCK_ROLE when binSponsor is Rain or Reap, otherwise the registry's ADMIN_TIMELOCK_ROLE
+     */
+    function settingsTimelockRole() public view returns (bytes32) {
+        if (_requiresSettlementDispatcherTimelock()) return SETTLEMENT_DISPATCHER_TIMELOCK_ROLE;
+        return roleRegistry().ADMIN_TIMELOCK_ROLE();
+    }
+
+    /**
+     * @dev Returns true when the bin sponsor's settlement config must be changed through SETTLEMENT_DISPATCHER_TIMELOCK_ROLE
+     */
+    function _requiresSettlementDispatcherTimelock() internal view returns (bool) {
+        return binSponsor == BinSponsor.Rain || binSponsor == BinSponsor.Reap;
+    }
+
+    /**
+     * @dev Reverts unless msg.sender holds the role returned by settingsTimelockRole
+     * @custom:throws Unauthorized If binSponsor is Rain or Reap and msg.sender lacks SETTLEMENT_DISPATCHER_TIMELOCK_ROLE
+     * @custom:throws OnlyAdminTimelock If binSponsor is PIX or CardOrder and msg.sender lacks ADMIN_TIMELOCK_ROLE
+     */
+    function _checkSettingsTimelock() internal view {
+        if (_requiresSettlementDispatcherTimelock()) {
+            if (!roleRegistry().hasRole(SETTLEMENT_DISPATCHER_TIMELOCK_ROLE, msg.sender)) revert Unauthorized();
+        } else {
+            roleRegistry().onlyAdminTimelock(msg.sender);
+        }
+    }
+
+    /**
      * @notice Function to fetch the destination data for a token
      * @param token Address of the token
      * @return Destination data struct for the specified token
@@ -388,14 +432,14 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Function to set the destination data for an array of tokens
-     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE)
+     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
      * @param tokens Addresses of tokens to configure
      * @param destDatas Destination data structs for respective tokens
      * @custom:throws ArrayLengthMismatch If arrays have different lengths
      * @custom:throws InvalidValue If any address parameter is zero
      * @custom:throws StargateValueInvalid If the Stargate router doesn't support the token
      */
-    function setDestinationData(address[] calldata tokens, DestinationData[] calldata destDatas) external virtual onlyAdminTimelock {
+    function setDestinationData(address[] calldata tokens, DestinationData[] calldata destDatas) external virtual onlySettingsTimelock {
         _setDestinationData(tokens, destDatas);
     }
 
@@ -772,7 +816,7 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Withdraws tokens or ETH from the contract
-     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE)
+     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
      * @param token Address of the token to withdraw (address(0) for ETH)
      * @param recipient Address to receive the withdrawn funds
      * @param amount Amount to withdraw (0 to withdraw all)
@@ -780,7 +824,7 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
      * @custom:throws CannotWithdrawZeroAmount If attempting to withdraw zero tokens or ETH
      * @custom:throws WithdrawFundsFailed If ETH transfer fails
      */
-    function withdrawFunds(address token, address recipient, uint256 amount) external nonReentrant onlyAdminTimelock {
+    function withdrawFunds(address token, address recipient, uint256 amount) external nonReentrant onlySettingsTimelock {
         if (recipient == address(0)) revert InvalidValue();
         amount = _withdrawFunds(token, recipient, amount);
         emit FundsWithdrawn(token, amount, recipient);
@@ -881,13 +925,13 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Sets CCTP configuration for cross-chain USDC bridging
-     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE)
+     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
      * @param _tokenMessenger Address of the CCTP TokenMessenger contract
      * @param _destinationDomain CCTP destination domain (e.g. 0 for Ethereum)
      * @param _maxFee Maximum fee in burn token units (0 for standard transfer)
      * @param _minFinalityThreshold Minimum finality threshold for attestation
      */
-    function setCCTPConfig(address _tokenMessenger, uint32 _destinationDomain, uint256 _maxFee, uint32 _minFinalityThreshold) external onlyAdminTimelock {
+    function setCCTPConfig(address _tokenMessenger, uint32 _destinationDomain, uint256 _maxFee, uint32 _minFinalityThreshold) external onlySettingsTimelock {
         if (_tokenMessenger == address(0)) revert InvalidValue();
         SettlementDispatcherV2Storage storage $ = _getSettlementDispatcherV2Storage();
         $.cctpTokenMessenger = _tokenMessenger;
@@ -934,11 +978,11 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Sets settlement recipients for multiple tokens at once
-     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE). Each token can have a different recipient.
+     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole). Each token can have a different recipient.
      * @param tokens Array of token addresses to configure
      * @param recipients Array of recipient addresses corresponding to each token
      */
-    function setSettlementRecipients(address[] calldata tokens, address[] calldata recipients) external onlyAdminTimelock {
+    function setSettlementRecipients(address[] calldata tokens, address[] calldata recipients) external onlySettingsTimelock {
         if (tokens.length != recipients.length) revert ArrayLengthMismatch();
         SettlementDispatcherV2Storage storage $ = _getSettlementDispatcherV2Storage();
         for (uint256 i = 0; i < tokens.length;) {
