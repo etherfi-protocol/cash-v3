@@ -4,11 +4,11 @@ pragma solidity ^0.8.28;
 import { Test } from "forge-std/Test.sol";
 
 import { UUPSProxy } from "../../../../../src/UUPSProxy.sol";
-import { SettlementDispatcherV2 } from "../../../../../src/settlement-dispatcher/SettlementDispatcherV2.sol";
-import { RoleRegistry } from "../../../../../src/role-registry/RoleRegistry.sol";
 import { BinSponsor } from "../../../../../src/interfaces/ICashModule.sol";
-import { Constants } from "../../../../../src/utils/Constants.sol";
 import { MockERC20 } from "../../../../../src/mocks/MockERC20.sol";
+import { RoleRegistry } from "../../../../../src/role-registry/RoleRegistry.sol";
+import { SettlementDispatcherV2 } from "../../../../../src/settlement-dispatcher/SettlementDispatcherV2.sol";
+import { Constants } from "../../../../../src/utils/Constants.sol";
 
 /**
  * @notice Per-token blocklist that stops `transferFundsToRefundWallet` for selected tokens.
@@ -42,9 +42,7 @@ contract SettlementDispatcherV2RefundTransferBlocklistTest is Test, Constants {
         address impl = address(new SettlementDispatcherV2(BinSponsor.Rain, dataProvider));
         address[] memory emptyTokens = new address[](0);
         SettlementDispatcherV2.DestinationData[] memory emptyDest = new SettlementDispatcherV2.DestinationData[](0);
-        dispatcher = SettlementDispatcherV2(payable(address(new UUPSProxy(
-            impl, abi.encodeWithSelector(SettlementDispatcherV2.initialize.selector, address(roleRegistry), emptyTokens, emptyDest)
-        ))));
+        dispatcher = SettlementDispatcherV2(payable(address(new UUPSProxy(impl, abi.encodeWithSelector(SettlementDispatcherV2.initialize.selector, address(roleRegistry), emptyTokens, emptyDest)))));
 
         roleRegistry.grantRole(dispatcher.SETTLEMENT_DISPATCHER_TIMELOCK_ROLE(), settingsTimelock);
         roleRegistry.grantRole(BRIDGER_ROLE, bridger);
