@@ -55,6 +55,12 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     bytes32 public constant SETTLEMENT_DISPATCHER_BRIDGER_ROLE = keccak256("SETTLEMENT_DISPATCHER_BRIDGER_ROLE");
 
     /**
+     * @notice Role identifier for the timelock that controls withdrawals, settlement routing, redemption config and the refund transfer blocklist on Rain and Reap dispatchers
+     * @dev Required instead of ADMIN_TIMELOCK_ROLE by functions guarded with onlySettingsTimelock when binSponsor is Rain or Reap
+     */
+    bytes32 public constant SETTLEMENT_DISPATCHER_TIMELOCK_ROLE = keccak256("SETTLEMENT_DISPATCHER_TIMELOCK_ROLE");
+
+    /**
      * @notice Address of the OP Stack L2 Standard Bridge
      */
     address public constant L2_STANDARD_BRIDGE = 0x4200000000000000000000000000000000000010;
@@ -111,6 +117,8 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
         uint256 cctpMaxFee;
         /// @notice CCTP minimum finality threshold
         uint32 cctpMinFinalityThreshold;
+        /// @notice Tokens that transferFundsToRefundWallet must not move
+        mapping(address token => bool blocked) refundTransferBlocked;
     }
 
     /**
@@ -143,7 +151,7 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     
     /**
      * @notice Emitted when funds are withdrawn from the contract
-     * @param token Address of the token that was withdrawn (address(0) for ETH)
+     * @param token Address of the token that was withdrawn (ETH for native ETH)
      * @param amount Amount of tokens or ETH that was withdrawn
      * @param recipient Address that received the withdrawn funds
      */
@@ -186,6 +194,13 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
      * @param refundWallet Address of the refund wallet that was set
      */
     event RefundWalletSet(address indexed refundWallet);
+
+    /**
+     * @notice Emitted when a token is added to or removed from the refund transfer blocklist
+     * @param token Address of the token (ETH for native ETH)
+     * @param blocked True if transferFundsToRefundWallet must reject the token
+     */
+    event RefundTransferBlockedSet(address indexed token, bool blocked);
 
     /**
      * @notice Emitted when Frax config is set
@@ -307,6 +322,11 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     error RefundWalletNotSet();
 
     /**
+     * @notice Thrown when transferring a token on the refund transfer blocklist to the refund wallet
+     */
+    error RefundTransferBlocked();
+
+    /**
      * @notice Thrown when the return amount is less than min return
      */
     error InsufficientReturnAmount();
@@ -340,6 +360,15 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
      * @notice Thrown when CCTP config is not set
      */
     error CCTPConfigNotSet();
+
+    /**
+     * @dev Restricts access to SETTLEMENT_DISPATCHER_TIMELOCK_ROLE when binSponsor is Rain or Reap,
+     *      otherwise to the registry's ADMIN_TIMELOCK_ROLE
+     */
+    modifier onlySettingsTimelock() {
+        _checkSettingsTimelock();
+        _;
+    }
 
     /**
      * @notice Constructor that disables initializers
@@ -378,6 +407,36 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     }
 
     /**
+     * @notice Returns the role required by functions guarded with onlySettingsTimelock on this dispatcher
+     * @return SETTLEMENT_DISPATCHER_TIMELOCK_ROLE when binSponsor is Rain or Reap, otherwise the registry's ADMIN_TIMELOCK_ROLE
+     */
+    function settingsTimelockRole() public view returns (bytes32) {
+        if (_requiresSettlementDispatcherTimelock()) return SETTLEMENT_DISPATCHER_TIMELOCK_ROLE;
+        return roleRegistry().ADMIN_TIMELOCK_ROLE();
+    }
+
+    /**
+     * @dev Returns true when the bin sponsor's settlement config must be changed through SETTLEMENT_DISPATCHER_TIMELOCK_ROLE
+     */
+    function _requiresSettlementDispatcherTimelock() internal view returns (bool) {
+        // Classify every new BinSponsor here: an unlisted sponsor falls back to the weaker ADMIN_TIMELOCK_ROLE
+        return binSponsor == BinSponsor.Rain || binSponsor == BinSponsor.Reap;
+    }
+
+    /**
+     * @dev Reverts unless msg.sender holds the role returned by settingsTimelockRole
+     * @custom:throws Unauthorized If binSponsor is Rain or Reap and msg.sender lacks SETTLEMENT_DISPATCHER_TIMELOCK_ROLE
+     * @custom:throws OnlyAdminTimelock If binSponsor is PIX or CardOrder and msg.sender lacks ADMIN_TIMELOCK_ROLE
+     */
+    function _checkSettingsTimelock() internal view {
+        if (_requiresSettlementDispatcherTimelock()) {
+            if (!roleRegistry().hasRole(SETTLEMENT_DISPATCHER_TIMELOCK_ROLE, msg.sender)) revert Unauthorized();
+        } else {
+            roleRegistry().onlyAdminTimelock(msg.sender);
+        }
+    }
+
+    /**
      * @notice Function to fetch the destination data for a token
      * @param token Address of the token
      * @return Destination data struct for the specified token
@@ -388,26 +447,26 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Function to set the destination data for an array of tokens
-     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE)
+     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
      * @param tokens Addresses of tokens to configure
      * @param destDatas Destination data structs for respective tokens
      * @custom:throws ArrayLengthMismatch If arrays have different lengths
      * @custom:throws InvalidValue If any address parameter is zero
      * @custom:throws StargateValueInvalid If the Stargate router doesn't support the token
      */
-    function setDestinationData(address[] calldata tokens, DestinationData[] calldata destDatas) external virtual onlyAdminTimelock {
+    function setDestinationData(address[] calldata tokens, DestinationData[] calldata destDatas) external virtual onlySettingsTimelock {
         _setDestinationData(tokens, destDatas);
     }
 
     /**
      * @notice Function to set the liquid asset withdraw queue 
-     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE)
+     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
      * @param asset Address of the liquid asset
      * @param boringQueue Address of the boring queue
      * @custom:throws InvalidValue If any address parameter is zero
      * @custom:throws InvalidBoringQueue If the queue does not belong to the liquid asset
      */
-    function setLiquidAssetWithdrawQueue(address asset, address boringQueue) external onlyAdminTimelock {
+    function setLiquidAssetWithdrawQueue(address asset, address boringQueue) external onlySettingsTimelock {
         if (asset == address(0) || boringQueue == address(0)) revert InvalidValue();
         if (asset != address(IBoringOnChainQueue(boringQueue).boringVault())) revert InvalidBoringQueue();
 
@@ -450,15 +509,43 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     }
 
     /**
+     * @notice Adds tokens to or removes them from the refund transfer blocklist
+     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
+     * @param tokens Array of token addresses to configure (ETH for native ETH)
+     * @param blocked Array of flags; true blocks transferFundsToRefundWallet for the token, false unblocks it
+     * @custom:throws ArrayLengthMismatch If arrays have different lengths
+     * @custom:throws InvalidValue If any token is address(0)
+     */
+    function setRefundTransferBlocked(address[] calldata tokens, bool[] calldata blocked) external onlySettingsTimelock {
+        if (tokens.length != blocked.length) revert ArrayLengthMismatch();
+        SettlementDispatcherV2Storage storage $ = _getSettlementDispatcherV2Storage();
+        for (uint256 i = 0; i < tokens.length;) {
+            if (tokens[i] == address(0)) revert InvalidValue();
+            $.refundTransferBlocked[tokens[i]] = blocked[i];
+            emit RefundTransferBlockedSet(tokens[i], blocked[i]);
+            unchecked { ++i; }
+        }
+    }
+
+    /**
+     * @notice Returns whether transferFundsToRefundWallet rejects a token
+     * @param token Address of the token to query (ETH for native ETH)
+     * @return True if the token is on the refund transfer blocklist
+     */
+    function isRefundTransferBlocked(address token) external view returns (bool) {
+        return _getSettlementDispatcherV2Storage().refundTransferBlocked[token];
+    }
+
+    /**
      * @notice Sets the Frax config for sync and async redeem
-     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE)
+     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
      * @param _fraxUsd Address of the Frax USD token
      * @param _fraxCustodian Address of the Frax custodian (for sync redeem)
      * @param _fraxRemoteHop Address of the Frax RemoteHop contract (for async redeem via LayerZero OFT)
      * @param _fraxAsyncRedeemRecipient Recipient address on Ethereum for async Frax redemptions
      * @custom:throws InvalidValue If fraxUsd or fraxCustodian is zero
      */
-    function setFraxConfig(address _fraxUsd, address _fraxCustodian, address _fraxRemoteHop, address _fraxAsyncRedeemRecipient) external onlyAdminTimelock {
+    function setFraxConfig(address _fraxUsd, address _fraxCustodian, address _fraxRemoteHop, address _fraxAsyncRedeemRecipient) external onlySettingsTimelock {
         if (_fraxUsd == address(0) || _fraxCustodian == address(0)) revert InvalidValue();
         SettlementDispatcherV2Storage storage $ = _getSettlementDispatcherV2Storage();
         $.fraxUsd = _fraxUsd;
@@ -482,12 +569,12 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Sets the Midas redemption vault for a Midas token (e.g. Liquid Reserve)
-     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE)
+     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
      * @param midasToken Address of the Midas token
      * @param redemptionVault Address of the redemption vault
      * @custom:throws InvalidValue If any address is zero
      */
-    function setMidasRedemptionVault(address midasToken, address redemptionVault) external onlyAdminTimelock {
+    function setMidasRedemptionVault(address midasToken, address redemptionVault) external onlySettingsTimelock {
         if (midasToken == address(0) || redemptionVault == address(0)) revert InvalidValue();
         _getSettlementDispatcherV2Storage().midasRedemptionVault[midasToken] = redemptionVault;
         emit MidasRedemptionVaultSet(midasToken, redemptionVault);
@@ -623,11 +710,13 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
      * @dev Only callable by addresses with SETTLEMENT_DISPATCHER_BRIDGER_ROLE
      * @param asset Address of the token to transfer 
      * @param amount Amount of tokens to transfer
+     * @custom:throws RefundTransferBlocked If the asset is on the refund transfer blocklist
      * @custom:throws RefundWalletNotSet If the refund wallet address is not set
      * @custom:throws CannotWithdrawZeroAmount If attempting to withdraw zero tokens or ETH
      * @custom:throws WithdrawFundsFailed If ETH transfer fails
      */
     function transferFundsToRefundWallet(address asset, uint256 amount) external nonReentrant onlyRole(SETTLEMENT_DISPATCHER_BRIDGER_ROLE) {
+        if (_getSettlementDispatcherV2Storage().refundTransferBlocked[asset]) revert RefundTransferBlocked();
         address refundWallet = getRefundWallet();
         if (refundWallet == address(0)) revert RefundWalletNotSet();
         amount = _withdrawFunds(asset, refundWallet, amount);
@@ -772,15 +861,15 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Withdraws tokens or ETH from the contract
-     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE)
-     * @param token Address of the token to withdraw (address(0) for ETH)
+     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
+     * @param token Address of the token to withdraw (ETH for native ETH)
      * @param recipient Address to receive the withdrawn funds
      * @param amount Amount to withdraw (0 to withdraw all)
      * @custom:throws InvalidValue If recipient is address(0)
      * @custom:throws CannotWithdrawZeroAmount If attempting to withdraw zero tokens or ETH
      * @custom:throws WithdrawFundsFailed If ETH transfer fails
      */
-    function withdrawFunds(address token, address recipient, uint256 amount) external nonReentrant onlyAdminTimelock {
+    function withdrawFunds(address token, address recipient, uint256 amount) external nonReentrant onlySettingsTimelock {
         if (recipient == address(0)) revert InvalidValue();
         amount = _withdrawFunds(token, recipient, amount);
         emit FundsWithdrawn(token, amount, recipient);
@@ -881,13 +970,13 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Sets CCTP configuration for cross-chain USDC bridging
-     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE)
+     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
      * @param _tokenMessenger Address of the CCTP TokenMessenger contract
      * @param _destinationDomain CCTP destination domain (e.g. 0 for Ethereum)
      * @param _maxFee Maximum fee in burn token units (0 for standard transfer)
      * @param _minFinalityThreshold Minimum finality threshold for attestation
      */
-    function setCCTPConfig(address _tokenMessenger, uint32 _destinationDomain, uint256 _maxFee, uint32 _minFinalityThreshold) external onlyAdminTimelock {
+    function setCCTPConfig(address _tokenMessenger, uint32 _destinationDomain, uint256 _maxFee, uint32 _minFinalityThreshold) external onlySettingsTimelock {
         if (_tokenMessenger == address(0)) revert InvalidValue();
         SettlementDispatcherV2Storage storage $ = _getSettlementDispatcherV2Storage();
         $.cctpTokenMessenger = _tokenMessenger;
@@ -934,11 +1023,11 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Sets settlement recipients for multiple tokens at once
-     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE). Each token can have a different recipient.
+     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole). Each token can have a different recipient.
      * @param tokens Array of token addresses to configure
      * @param recipients Array of recipient addresses corresponding to each token
      */
-    function setSettlementRecipients(address[] calldata tokens, address[] calldata recipients) external onlyAdminTimelock {
+    function setSettlementRecipients(address[] calldata tokens, address[] calldata recipients) external onlySettingsTimelock {
         if (tokens.length != recipients.length) revert ArrayLengthMismatch();
         SettlementDispatcherV2Storage storage $ = _getSettlementDispatcherV2Storage();
         for (uint256 i = 0; i < tokens.length;) {

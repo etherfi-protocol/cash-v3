@@ -391,6 +391,7 @@ contract SafeTestSetup is Utils {
         );
 
         roleRegistry.grantRole(settlementDispatcherReap.SETTLEMENT_DISPATCHER_BRIDGER_ROLE(), owner);
+        roleRegistry.grantRole(settlementDispatcherReap.SETTLEMENT_DISPATCHER_TIMELOCK_ROLE(), owner);
     }
 
     function _setupDebtManager() internal {
