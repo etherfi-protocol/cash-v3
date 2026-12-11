@@ -419,6 +419,7 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
      * @dev Returns true when the bin sponsor's settlement config must be changed through SETTLEMENT_DISPATCHER_TIMELOCK_ROLE
      */
     function _requiresSettlementDispatcherTimelock() internal view returns (bool) {
+        // Classify every new BinSponsor here: an unlisted sponsor falls back to the weaker ADMIN_TIMELOCK_ROLE
         return binSponsor == BinSponsor.Rain || binSponsor == BinSponsor.Reap;
     }
 
@@ -459,13 +460,13 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Function to set the liquid asset withdraw queue 
-     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE)
+     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
      * @param asset Address of the liquid asset
      * @param boringQueue Address of the boring queue
      * @custom:throws InvalidValue If any address parameter is zero
      * @custom:throws InvalidBoringQueue If the queue does not belong to the liquid asset
      */
-    function setLiquidAssetWithdrawQueue(address asset, address boringQueue) external onlyAdminTimelock {
+    function setLiquidAssetWithdrawQueue(address asset, address boringQueue) external onlySettingsTimelock {
         if (asset == address(0) || boringQueue == address(0)) revert InvalidValue();
         if (asset != address(IBoringOnChainQueue(boringQueue).boringVault())) revert InvalidBoringQueue();
 
@@ -537,14 +538,14 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Sets the Frax config for sync and async redeem
-     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE)
+     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
      * @param _fraxUsd Address of the Frax USD token
      * @param _fraxCustodian Address of the Frax custodian (for sync redeem)
      * @param _fraxRemoteHop Address of the Frax RemoteHop contract (for async redeem via LayerZero OFT)
      * @param _fraxAsyncRedeemRecipient Recipient address on Ethereum for async Frax redemptions
      * @custom:throws InvalidValue If fraxUsd or fraxCustodian is zero
      */
-    function setFraxConfig(address _fraxUsd, address _fraxCustodian, address _fraxRemoteHop, address _fraxAsyncRedeemRecipient) external onlyAdminTimelock {
+    function setFraxConfig(address _fraxUsd, address _fraxCustodian, address _fraxRemoteHop, address _fraxAsyncRedeemRecipient) external onlySettingsTimelock {
         if (_fraxUsd == address(0) || _fraxCustodian == address(0)) revert InvalidValue();
         SettlementDispatcherV2Storage storage $ = _getSettlementDispatcherV2Storage();
         $.fraxUsd = _fraxUsd;
@@ -568,12 +569,12 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Sets the Midas redemption vault for a Midas token (e.g. Liquid Reserve)
-     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE)
+     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
      * @param midasToken Address of the Midas token
      * @param redemptionVault Address of the redemption vault
      * @custom:throws InvalidValue If any address is zero
      */
-    function setMidasRedemptionVault(address midasToken, address redemptionVault) external onlyAdminTimelock {
+    function setMidasRedemptionVault(address midasToken, address redemptionVault) external onlySettingsTimelock {
         if (midasToken == address(0) || redemptionVault == address(0)) revert InvalidValue();
         _getSettlementDispatcherV2Storage().midasRedemptionVault[midasToken] = redemptionVault;
         emit MidasRedemptionVaultSet(midasToken, redemptionVault);
