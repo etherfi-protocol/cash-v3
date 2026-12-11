@@ -16,7 +16,7 @@ import { UpgradeableProxy } from "../../../../../src/utils/UpgradeableProxy.sol"
  * @notice Access control for the SettlementDispatcherV2 admin functions across every bin sponsor.
  * @dev On Rain and Reap, the settlement-critical setters and withdrawals require
  *      SETTLEMENT_DISPATCHER_TIMELOCK_ROLE and revert `Unauthorized` for anyone else, including
- *      ADMIN_TIMELOCK_ROLE holders. The remaining admin setters stay on ADMIN_TIMELOCK_ROLE.
+ *      ADMIN_TIMELOCK_ROLE holders. Only setRefundWallet stays on ADMIN_TIMELOCK_ROLE.
  *      On PIX and CardOrder every admin function stays on ADMIN_TIMELOCK_ROLE.
  */
 contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
@@ -111,6 +111,18 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
         _assertSettingsTimelockOnly(AdminFn.SetRefundTransferBlocked);
     }
 
+    function test_setFraxConfig_onRainAndReap_onlySettingsTimelock() public {
+        _assertSettingsTimelockOnly(AdminFn.SetFraxConfig);
+    }
+
+    function test_setMidasRedemptionVault_onRainAndReap_onlySettingsTimelock() public {
+        _assertSettingsTimelockOnly(AdminFn.SetMidasRedemptionVault);
+    }
+
+    function test_setLiquidAssetWithdrawQueue_onRainAndReap_onlySettingsTimelock() public {
+        _assertSettingsTimelockOnly(AdminFn.SetLiquidAssetWithdrawQueue);
+    }
+
     // ═══════════════════════════════════════════════════════════════
     //          RAIN AND REAP: ADMIN TIMELOCK FUNCTIONS
     // ═══════════════════════════════════════════════════════════════
@@ -118,21 +130,6 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
     function test_setRefundWallet_onRainAndReap_onlyAdminTimelock() public {
         _assertAdminTimelockOnly(BinSponsor.Rain, AdminFn.SetRefundWallet);
         _assertAdminTimelockOnly(BinSponsor.Reap, AdminFn.SetRefundWallet);
-    }
-
-    function test_setFraxConfig_onRainAndReap_onlyAdminTimelock() public {
-        _assertAdminTimelockOnly(BinSponsor.Rain, AdminFn.SetFraxConfig);
-        _assertAdminTimelockOnly(BinSponsor.Reap, AdminFn.SetFraxConfig);
-    }
-
-    function test_setMidasRedemptionVault_onRainAndReap_onlyAdminTimelock() public {
-        _assertAdminTimelockOnly(BinSponsor.Rain, AdminFn.SetMidasRedemptionVault);
-        _assertAdminTimelockOnly(BinSponsor.Reap, AdminFn.SetMidasRedemptionVault);
-    }
-
-    function test_setLiquidAssetWithdrawQueue_onRainAndReap_onlyAdminTimelock() public {
-        _assertAdminTimelockOnly(BinSponsor.Rain, AdminFn.SetLiquidAssetWithdrawQueue);
-        _assertAdminTimelockOnly(BinSponsor.Reap, AdminFn.SetLiquidAssetWithdrawQueue);
     }
 
     // ═══════════════════════════════════════════════════════════════
