@@ -861,7 +861,7 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     /**
      * @notice Withdraws tokens or ETH from the contract
      * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
-     * @param token Address of the token to withdraw (address(0) for ETH)
+     * @param token Address of the token to withdraw (ETH for native ETH)
      * @param recipient Address to receive the withdrawn funds
      * @param amount Amount to withdraw (0 to withdraw all)
      * @custom:throws InvalidValue If recipient is address(0)
