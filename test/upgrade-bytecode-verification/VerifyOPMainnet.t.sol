@@ -63,6 +63,12 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
         return impl == OLD_OP_DP_IMPL;
     }
 
+    // Live settlement dispatcher implementations from before the settings timelock upgrade
+    address internal constant OLD_SETTLEMENT_REAP_IMPL = 0xe98320e0279aD1D2aFF2A01D89DB4276B8e0d681;
+    address internal constant OLD_SETTLEMENT_RAIN_IMPL = 0x759fdBf74f34f66e0d1991e6edF55D1b828a4097;
+    address internal constant OLD_SETTLEMENT_PIX_IMPL = 0x514C4CFe19c63A4d9ad8d1750a9f8f48C286CF0f;
+    address internal constant OLD_SETTLEMENT_CARD_ORDER_IMPL = 0x4bEcc1A98f008934463b7d1159E25a36d98Fea65;
+
     // Deployed proxy addresses from deployments.json
     address dataProviderProxy;
     address roleRegistryProxy;
@@ -259,21 +265,25 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
     // ---- Settlement dispatchers ----
 
     function test_verifyBytecode_SettlementDispatcherReap() public {
+        vm.skip(settlementReapImpl == OLD_SETTLEMENT_REAP_IMPL); // pre-rollout: the live impl predates the settings timelock
         address local = address(new SettlementDispatcherV2(BinSponsor.Reap, dataProviderProxy));
         _verify("SettlementDispatcherReap", settlementReapImpl, local);
     }
 
     function test_verifyBytecode_SettlementDispatcherRain() public {
+        vm.skip(settlementRainImpl == OLD_SETTLEMENT_RAIN_IMPL); // pre-rollout: the live impl predates the settings timelock
         address local = address(new SettlementDispatcherV2(BinSponsor.Rain, dataProviderProxy));
         _verify("SettlementDispatcherRain", settlementRainImpl, local);
     }
 
     function test_verifyBytecode_SettlementDispatcherPix() public {
+        vm.skip(settlementPixImpl == OLD_SETTLEMENT_PIX_IMPL); // pre-rollout: the live impl predates the settings timelock
         address local = address(new SettlementDispatcherV2(BinSponsor.PIX, dataProviderProxy));
         _verify("SettlementDispatcherPix", settlementPixImpl, local);
     }
 
     function test_verifyBytecode_SettlementDispatcherCardOrder() public {
+        vm.skip(settlementCardOrderImpl == OLD_SETTLEMENT_CARD_ORDER_IMPL); // pre-rollout: the live impl predates the settings timelock
         address local = address(new SettlementDispatcherV2(BinSponsor.CardOrder, dataProviderProxy));
         _verify("SettlementDispatcherCardOrder", settlementCardOrderImpl, local);
     }
