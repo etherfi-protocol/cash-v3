@@ -387,14 +387,16 @@ contract DeploySettlementTimelockTest is SettlementTimelockDeployBase {
  * @notice Simulates DeploySettlementTimelock on an Optimism fork against the real EtherFiDeployer and
  *         ops Safe, with a test key registered as a deployer by pranking the EtherFiDeployer owner.
  *         Nothing is broadcast.
- * @dev Needs an Optimism RPC: TEST_RPC (as in CI), falling back to the public endpoint.
+ * @dev Needs an Optimism RPC: OPTIMISM_RPC, falling back to the public endpoint when it is unset or empty.
  */
 contract DeploySettlementTimelockForkTest is SettlementTimelockDeployBase {
     /// @dev A recent Optimism block where the pinned timelock address is still empty.
     uint256 internal constant FORK_BLOCK = 160_671_759;
 
     function setUp() public {
-        vm.createSelectFork(vm.envOr("TEST_RPC", string("https://mainnet.optimism.io")), FORK_BLOCK);
+        // CI sets unset secrets to "", which must also fall back
+        string memory rpc = vm.envOr("OPTIMISM_RPC", string(""));
+        vm.createSelectFork(bytes(rpc).length > 0 ? rpc : "https://mainnet.optimism.io", FORK_BLOCK);
         require(block.chainid == 10, "DeploySettlementTimelockForkTest needs an Optimism RPC");
 
         (deployerAddr, deployerPk) = makeAddrAndKey("settlementTimelockDeployer");
