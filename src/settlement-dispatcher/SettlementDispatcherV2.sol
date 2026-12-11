@@ -151,7 +151,7 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     
     /**
      * @notice Emitted when funds are withdrawn from the contract
-     * @param token Address of the token that was withdrawn (address(0) for ETH)
+     * @param token Address of the token that was withdrawn (ETH for native ETH)
      * @param amount Amount of tokens or ETH that was withdrawn
      * @param recipient Address that received the withdrawn funds
      */
