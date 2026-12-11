@@ -55,7 +55,7 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     bytes32 public constant SETTLEMENT_DISPATCHER_BRIDGER_ROLE = keccak256("SETTLEMENT_DISPATCHER_BRIDGER_ROLE");
 
     /**
-     * @notice Role identifier for the timelock that controls withdrawals and settlement routing on Rain and Reap dispatchers
+     * @notice Role identifier for the timelock that controls withdrawals, settlement routing, redemption config and the refund transfer blocklist on Rain and Reap dispatchers
      * @dev Required instead of ADMIN_TIMELOCK_ROLE by functions guarded with onlySettingsTimelock when binSponsor is Rain or Reap
      */
     bytes32 public constant SETTLEMENT_DISPATCHER_TIMELOCK_ROLE = keccak256("SETTLEMENT_DISPATCHER_TIMELOCK_ROLE");
