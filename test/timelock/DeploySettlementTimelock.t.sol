@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+import { IAccessControl } from "@openzeppelin/contracts/access/IAccessControl.sol";
 import { Test } from "forge-std/Test.sol";
+import { Vm, VmSafe } from "forge-std/Vm.sol";
 import { CREATE3 } from "solady/utils/CREATE3.sol";
 
 import { DeploySettlementTimelock } from "../../scripts/settlement-timelock/DeploySettlementTimelock.s.sol";
@@ -15,6 +17,7 @@ contract DeploySettlementTimelockHarness is DeploySettlementTimelock {
     uint256 internal key_;
     address internal canceller_;
     bool internal pinCanceller_;
+    string internal env_ = "mainnet";
 
     constructor(uint256 key__, address canceller__, bool pinCanceller__) {
         key_ = key__;
@@ -28,6 +31,18 @@ contract DeploySettlementTimelockHarness is DeploySettlementTimelock {
 
     function _canceller() internal view override returns (address) {
         return pinCanceller_ ? canceller_ : super._canceller();
+    }
+
+    function _env() internal view override returns (string memory) {
+        return env_;
+    }
+
+    function setEnv(string memory env__) external {
+        env_ = env__;
+    }
+
+    function assertRoleGrants(Vm.Log[] memory logs, address timelock, address canceller) external view {
+        _assertRoleGrants(logs, timelock, canceller);
     }
 
     function assertDeployment(address timelock, address canceller, address broadcaster) external view {
@@ -156,6 +171,100 @@ contract DeploySettlementTimelockTest is SettlementTimelockDeployBase {
         DeploySettlementTimelockHarness h = _harness(creditCoop);
         vm.expectRevert(bytes("code already exists at the pinned timelock address - refusing to reuse it"));
         h.run();
+    }
+
+    function test_run_reverts_whenEnvIsNotMainnet() public {
+        DeploySettlementTimelockHarness h = _harness(creditCoop);
+        h.setEnv("dev");
+        vm.expectRevert(bytes("prod only: ENV must be mainnet"));
+        h.run();
+    }
+
+    // ---- RoleGranted events must be exactly the expected grants ----
+
+    // Role ids from OpenZeppelin's TimelockController / AccessControl definitions
+    bytes32 internal constant ADMIN = 0x00;
+    bytes32 internal constant PROPOSER = keccak256("PROPOSER_ROLE");
+    bytes32 internal constant EXECUTOR = keccak256("EXECUTOR_ROLE");
+    bytes32 internal constant CANCELLER = keccak256("CANCELLER_ROLE");
+
+    function test_assertRoleGrants_acceptsExactExpectedGrants() public {
+        address tl = _anyTimelock();
+        _harness(creditCoop).assertRoleGrants(_expectedGrants(tl), tl, creditCoop);
+    }
+
+    function test_assertRoleGrants_ignoresOtherEmittersAndEvents() public {
+        address tl = _anyTimelock();
+        Vm.Log[] memory expected = _expectedGrants(tl);
+        Vm.Log[] memory logs = new Vm.Log[](expected.length + 2);
+        // A RoleGranted from another contract, and a non-RoleGranted event from the timelock
+        logs[0] = _grant(makeAddr("otherEmitter"), ADMIN, alice);
+        logs[1] = VmSafe.Log({ topics: _topics(keccak256("Other(bytes32,address,address)"), ADMIN, alice), data: "", emitter: tl });
+        for (uint256 i = 0; i < expected.length; i++) logs[i + 2] = expected[i];
+        _harness(creditCoop).assertRoleGrants(logs, tl, creditCoop);
+    }
+
+    function test_assertRoleGrants_rejectsExtraGrant() public {
+        address tl = _anyTimelock();
+        Vm.Log[] memory expected = _expectedGrants(tl);
+        Vm.Log[] memory logs = new Vm.Log[](expected.length + 1);
+        for (uint256 i = 0; i < expected.length; i++) logs[i] = expected[i];
+        logs[expected.length] = _grant(tl, ADMIN, alice);
+        _expectGrantsRevert(logs, tl, "unexpected RoleGranted event");
+    }
+
+    function test_assertRoleGrants_rejectsMissingGrant() public {
+        address tl = _anyTimelock();
+        Vm.Log[] memory expected = _expectedGrants(tl);
+        Vm.Log[] memory logs = new Vm.Log[](expected.length - 1);
+        for (uint256 i = 0; i < logs.length; i++) logs[i] = expected[i];
+        _expectGrantsRevert(logs, tl, "missing RoleGranted event");
+    }
+
+    function test_assertRoleGrants_rejectsWrongAccount() public {
+        address tl = _anyTimelock();
+        Vm.Log[] memory logs = _expectedGrants(tl);
+        logs[0] = _grant(tl, ADMIN, OPS_SAFE);
+        _expectGrantsRevert(logs, tl, "RoleGranted account mismatch");
+    }
+
+    function test_assertRoleGrants_rejectsWrongRole() public {
+        address tl = _anyTimelock();
+        Vm.Log[] memory logs = _expectedGrants(tl);
+        logs[4] = _grant(tl, PROPOSER, creditCoop);
+        _expectGrantsRevert(logs, tl, "RoleGranted role mismatch");
+    }
+
+    /// @dev Any SettlementTimelock serves as the emitter; the logs under test are synthetic.
+    function _anyTimelock() internal returns (address) {
+        return address(_timelock(_list(OPS_SAFE), _list(OPS_SAFE), _list(creditCoop), DELAY));
+    }
+
+    function _expectedGrants(address tl) internal view returns (Vm.Log[] memory logs) {
+        logs = new Vm.Log[](5);
+        logs[0] = _grant(tl, ADMIN, tl);
+        logs[1] = _grant(tl, PROPOSER, OPS_SAFE);
+        logs[2] = _grant(tl, CANCELLER, OPS_SAFE);
+        logs[3] = _grant(tl, EXECUTOR, OPS_SAFE);
+        logs[4] = _grant(tl, CANCELLER, creditCoop);
+    }
+
+    function _grant(address emitter, bytes32 role, address account) internal view returns (Vm.Log memory) {
+        return VmSafe.Log({ topics: _topics(IAccessControl.RoleGranted.selector, role, account), data: "", emitter: emitter });
+    }
+
+    function _topics(bytes32 sig, bytes32 role, address account) internal view returns (bytes32[] memory topics) {
+        topics = new bytes32[](4);
+        topics[0] = sig;
+        topics[1] = role;
+        topics[2] = bytes32(uint256(uint160(account)));
+        topics[3] = bytes32(uint256(uint160(address(this))));
+    }
+
+    function _expectGrantsRevert(Vm.Log[] memory logs, address tl, string memory reason) internal {
+        DeploySettlementTimelockHarness h = _harness(creditCoop);
+        vm.expectRevert(bytes(reason));
+        h.assertRoleGrants(logs, tl, creditCoop);
     }
 
     // ---- Post-deploy assertions reject every misconfiguration ----

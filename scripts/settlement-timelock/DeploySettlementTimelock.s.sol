@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+import { IAccessControl } from "@openzeppelin/contracts/access/IAccessControl.sol";
+import { Vm } from "forge-std/Vm.sol";
 import { console } from "forge-std/console.sol";
 
 import { SettlementTimelock } from "../../src/timelock/SettlementTimelock.sol";
@@ -19,13 +21,23 @@ import { EtherFiDeployerHelper } from "../utils/EtherFiDeployerHelper.sol";
  *         A CREATE3 address does not commit to bytecode or constructor arguments, so the script
  *         refuses to run if the pinned address already has code instead of reusing it. After the
  *         deploy it checks the runtime code against this build and asserts the full configuration.
+ *         It also records the deploy's logs and requires the timelock's RoleGranted events to be
+ *         exactly the expected grants, which proves nobody else holds a role, including
+ *         DEFAULT_ADMIN_ROLE.
  *
  * Env:
+ *   ENV                            must be "mainnet" (an unset ENV counts as "mainnet")
  *   PRIVATE_KEY                    a registered EtherFiDeployer deployer
  *   SETTLEMENT_TIMELOCK_CANCELLER  the external canceller; the script refuses to run if unset or zero
  *
- * Run (simulation; add --broadcast only for a real, approved deployment):
- *   SETTLEMENT_TIMELOCK_CANCELLER=<address> forge script scripts/settlement-timelock/DeploySettlementTimelock.s.sol --rpc-url $OPTIMISM_RPC
+ * Simulation (nothing is broadcast):
+ *   ENV=mainnet SETTLEMENT_TIMELOCK_CANCELLER=<address> forge script scripts/settlement-timelock/DeploySettlementTimelock.s.sol --rpc-url $OPTIMISM_RPC
+ *
+ * Real deployment (only once approved):
+ *   ENV=mainnet SETTLEMENT_TIMELOCK_CANCELLER=<address> forge script scripts/settlement-timelock/DeploySettlementTimelock.s.sol --rpc-url $OPTIMISM_RPC --broadcast --verify
+ *
+ *   A CREATE3 address does not commit to constructor arguments, so verify the contract: Credit Coop
+ *   and reviewers can then confirm the canceller constructor argument on Optimistic Etherscan.
  */
 contract DeploySettlementTimelock is EtherFiDeployerHelper {
     string internal constant SALT_NAME = "Prod.SettlementTimelock";
@@ -39,6 +51,7 @@ contract DeploySettlementTimelock is EtherFiDeployerHelper {
     string internal constant CANCELLER_ENV = "SETTLEMENT_TIMELOCK_CANCELLER";
 
     function run() public returns (address timelock) {
+        require(isEqualString(_env(), "mainnet"), "prod only: ENV must be mainnet");
         require(block.chainid == 10, "run on Optimism (chain id 10)");
 
         address canceller = _canceller();
@@ -59,11 +72,14 @@ contract DeploySettlementTimelock is EtherFiDeployerHelper {
         address[] memory cancellers = new address[](1);
         cancellers[0] = canceller;
 
+        vm.recordLogs();
         vm.startBroadcast(deployerPk);
         timelock = _create3(SALT_NAME, type(SettlementTimelock).creationCode, abi.encode(MIN_DELAY, safeOnly, safeOnly, cancellers));
         vm.stopBroadcast();
+        Vm.Log[] memory logs = vm.getRecordedLogs();
 
         require(timelock == EXPECTED_TIMELOCK, "timelock did not land at the pinned address");
+        _assertRoleGrants(logs, timelock, canceller);
         _assertDeployment(timelock, canceller, broadcaster);
 
         console.log("SettlementTimelock:", timelock);
@@ -82,12 +98,38 @@ contract DeploySettlementTimelock is EtherFiDeployerHelper {
         return vm.envUint("PRIVATE_KEY");
     }
 
+    /// @dev The deployment environment, from ENV. Virtual for script tests.
+    function _env() internal view virtual returns (string memory) {
+        return getEnv();
+    }
+
+    /**
+     * @dev Requires the RoleGranted events that `timelock` emitted in `logs` to be exactly, in order:
+     *      admin to the timelock, then proposer, canceller and executor to the ops Safe, then
+     *      canceller to `canceller`. AccessControl is not enumerable, so these events are what
+     *      prove that nobody else holds a role. Logs from other emitters are ignored.
+     */
+    function _assertRoleGrants(Vm.Log[] memory logs, address timelock, address canceller) internal view {
+        SettlementTimelock tl = SettlementTimelock(payable(timelock));
+        bytes32[5] memory roles = [tl.DEFAULT_ADMIN_ROLE(), tl.PROPOSER_ROLE(), tl.CANCELLER_ROLE(), tl.EXECUTOR_ROLE(), tl.CANCELLER_ROLE()];
+        address[5] memory accounts = [timelock, OPS_SAFE, OPS_SAFE, OPS_SAFE, canceller];
+
+        uint256 granted;
+        for (uint256 i = 0; i < logs.length; i++) {
+            if (logs[i].emitter != timelock || logs[i].topics.length == 0 || logs[i].topics[0] != IAccessControl.RoleGranted.selector) continue;
+            require(granted < roles.length, "unexpected RoleGranted event");
+            require(logs[i].topics[1] == roles[granted], "RoleGranted role mismatch");
+            require(address(uint160(uint256(logs[i].topics[2]))) == accounts[granted], "RoleGranted account mismatch");
+            granted++;
+        }
+        require(granted == roles.length, "missing RoleGranted event");
+    }
+
     /**
      * @dev Asserts the deployed timelock runs this build's code and has the expected configuration.
-     *      AccessControl is not enumerable, so "nobody else holds a role" cannot be read on-chain.
-     *      It rests on `run` deploying this build's init code to an empty address in this run:
-     *      the constructor grants only the roles passed to it. The runtime code alone does not
-     *      prove that, because it is the same as EtherFiTimelock's.
+     *      The runtime code alone does not prove which constructor ran, because it is the same as
+     *      EtherFiTimelock's. That nobody else holds a role is proven separately by
+     *      `_assertRoleGrants` from the deploy's recorded RoleGranted events.
      */
     function _assertDeployment(address timelock, address canceller, address broadcaster) internal view {
         // SettlementTimelock has no immutables, so its runtime code is the exact expected code
