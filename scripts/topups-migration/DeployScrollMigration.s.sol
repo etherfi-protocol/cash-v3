@@ -9,7 +9,8 @@ import { UUPSUpgradeable } from "@openzeppelin/contracts-upgradeable/proxy/utils
 
 import { UUPSProxy } from "../../src/UUPSProxy.sol";
 import { Utils } from "../utils/Utils.sol";
-import { Cashback, BinSponsor, ICashModule } from "../../src/interfaces/ICashModule.sol";
+import { Cashback, ICashModule } from "../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../utils/BinSponsor.sol";
 import { GnosisHelpers } from "../utils/GnosisHelpers.sol";
 import { MigrationBridgeModule } from "../../src/migration/MigrationBridgeModule.sol";
 import { TopUpDestWithMigration } from "../../src/top-up/TopUpDestWithMigration.sol";

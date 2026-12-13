@@ -4,7 +4,8 @@ pragma solidity ^0.8.28;
 import {stdJson} from "forge-std/StdJson.sol";
 import { UUPSUpgradeable } from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 
-import { SettlementDispatcher, BinSponsor } from "../src/settlement-dispatcher/SettlementDispatcher.sol";
+import { SettlementDispatcher } from "../src/settlement-dispatcher/SettlementDispatcher.sol";
+import { BinSponsor } from "./utils/BinSponsor.sol";
 import { TopUpDestNativeGateway } from "../src/top-up/TopUpDestNativeGateway.sol";
 import { Utils } from "./utils/Utils.sol";
 import { IDebtManager } from "../src/interfaces/IDebtManager.sol";

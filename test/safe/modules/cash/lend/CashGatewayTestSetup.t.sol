@@ -6,7 +6,7 @@ import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { UUPSProxy } from "../../../../../src/UUPSProxy.sol";
 import { IAaveV4PriceFeed } from "../../../../../src/interfaces/IAaveV4PriceFeed.sol";
 import { IAggregatorV3 } from "../../../../../src/interfaces/IAggregatorV3.sol";
-import { BinSponsor } from "../../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../../scripts/utils/BinSponsor.sol";
 import { LendGateway } from "../../../../../src/modules/lend-gateway/LendGateway.sol";
 import { ChainlinkPriceFeed } from "../../../../../src/oracle/ChainlinkPriceFeed.sol";
 import { AaveV4Fixture } from "./helpers/AaveV4Fixture.sol";

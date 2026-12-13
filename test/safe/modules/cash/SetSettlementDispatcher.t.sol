@@ -3,10 +3,12 @@ pragma solidity ^0.8.28;
 
 import { Test } from "forge-std/Test.sol";
 
-import { ICashModule, Mode, BinSponsor, Cashback } from "../../../../src/interfaces/ICashModule.sol";
+import { ICashModule, Mode, Cashback } from "../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../scripts/utils/BinSponsor.sol";
 import { CashEventEmitter, CashModuleTestSetup } from "./CashModuleTestSetup.t.sol";
 import { RoleRegistry } from "../../../../src/role-registry/RoleRegistry.sol";
 import { UpgradeableProxy } from "../../../../src/utils/UpgradeableProxy.sol";
+import { CashLendLib } from "../../../../src/modules/cash/CashLendLib.sol";
 
 contract CashModuleSetSettlementDispatcherTest is CashModuleTestSetup {
     function setUp() public override {
@@ -179,5 +181,131 @@ contract CashModuleSetSettlementDispatcherTest is CashModuleTestSetup {
         // Verify tokens went to Reap dispatcher
         assertEq(usdc.balanceOf(rainDispatcher), rainDispatcherBalanceBefore + tokenAmount); // No change
         assertEq(usdc.balanceOf(reapDispatcher), reapDispatcherBalanceBefore + tokenAmount);
+    }
+
+    function test_getSettlementDispatcher_revertsForUnsetBinSponsor() public {
+        vm.expectRevert(CashLendLib.SettlementDispatcherNotSetForBinSponsor.selector);
+        cashModule.getSettlementDispatcher(BinSponsor.Corporate);
+
+        vm.expectRevert(CashLendLib.SettlementDispatcherNotSetForBinSponsor.selector);
+        cashModule.getSettlementDispatcher(type(uint8).max);
+    }
+
+    function test_setSettlementDispatcher_Corporate() public {
+        address corporateDispatcher = makeAddr("corporateDispatcher");
+
+        vm.expectEmit(true, true, true, true);
+        emit CashEventEmitter.SettlementDispatcheUpdated(BinSponsor.Corporate, address(0), corporateDispatcher);
+
+        vm.prank(owner);
+        cashModule.setSettlementDispatcher(BinSponsor.Corporate, corporateDispatcher);
+
+        assertEq(cashModule.getSettlementDispatcher(BinSponsor.Corporate), corporateDispatcher);
+    }
+
+    function test_setSettlementDispatcher_newBinSponsorDoesNotTouchExistingOnes() public {
+        address reap = cashModule.getSettlementDispatcher(BinSponsor.Reap);
+        address rain = cashModule.getSettlementDispatcher(BinSponsor.Rain);
+        address newDispatcher = makeAddr("newDispatcher");
+
+        vm.prank(owner);
+        cashModule.setSettlementDispatcher(BinSponsor.Corporate, newDispatcher);
+
+        assertEq(cashModule.getSettlementDispatcher(BinSponsor.Reap), reap);
+        assertEq(cashModule.getSettlementDispatcher(BinSponsor.Rain), rain);
+    }
+
+    function testFuzz_setSettlementDispatcher_anyNewBinSponsor(uint8 binSponsor, address dispatcher) public {
+        binSponsor = uint8(bound(binSponsor, BinSponsor.Corporate, type(uint8).max));
+        vm.assume(dispatcher != address(0));
+
+        vm.prank(owner);
+        cashModule.setSettlementDispatcher(binSponsor, dispatcher);
+
+        assertEq(cashModule.getSettlementDispatcher(binSponsor), dispatcher);
+    }
+
+    function test_setSettlementDispatcher_spendWithCorporateDispatcher() public {
+        address corporateDispatcher = makeAddr("corporateDispatcher");
+        vm.prank(owner);
+        cashModule.setSettlementDispatcher(BinSponsor.Corporate, corporateDispatcher);
+
+        uint256 spendAmountInUsd = 50e6;
+        uint256 tokenAmount = debtManager.convertUsdToCollateralToken(address(usdc), spendAmountInUsd);
+        deal(address(usdc), address(safe), tokenAmount);
+
+        address[] memory spendTokens = new address[](1);
+        spendTokens[0] = address(usdc);
+        uint256[] memory spendAmounts = new uint256[](1);
+        spendAmounts[0] = spendAmountInUsd;
+        Cashback[] memory cashbacks;
+
+        vm.prank(etherFiWallet);
+        cashModule.spend(address(safe), txId, BinSponsor.Corporate, spendTokens, spendAmounts, cashbacks);
+
+        assertEq(usdc.balanceOf(address(safe)), 0);
+        assertEq(usdc.balanceOf(corporateDispatcher), tokenAmount);
+    }
+
+    function test_spend_revertsForUnsetBinSponsor() public {
+        uint256 spendAmountInUsd = 50e6;
+        deal(address(usdc), address(safe), debtManager.convertUsdToCollateralToken(address(usdc), spendAmountInUsd));
+
+        address[] memory spendTokens = new address[](1);
+        spendTokens[0] = address(usdc);
+        uint256[] memory spendAmounts = new uint256[](1);
+        spendAmounts[0] = spendAmountInUsd;
+        Cashback[] memory cashbacks;
+
+        vm.prank(etherFiWallet);
+        vm.expectRevert(CashLendLib.SettlementDispatcherNotSetForBinSponsor.selector);
+        cashModule.spend(address(safe), txId, BinSponsor.Corporate, spendTokens, spendAmounts, cashbacks);
+    }
+
+    function test_isAllowedLendRecipient_tracksMappedDispatchers() public {
+        address first = makeAddr("firstCorporate");
+        address second = makeAddr("secondCorporate");
+        assertFalse(cashModule.isAllowedLendRecipient(first, false));
+
+        vm.startPrank(owner);
+        cashModule.setSettlementDispatcher(BinSponsor.Corporate, first);
+        assertTrue(cashModule.isAllowedLendRecipient(first, false));
+        assertTrue(cashModule.isAllowedLendRecipient(first, true));
+
+        // Replacing it revokes the old address
+        cashModule.setSettlementDispatcher(BinSponsor.Corporate, second);
+        vm.stopPrank();
+        assertFalse(cashModule.isAllowedLendRecipient(first, false));
+        assertTrue(cashModule.isAllowedLendRecipient(second, false));
+    }
+
+    function test_isAllowedLendRecipient_sharedDispatcherStaysAllowedUntilLastIdMoves() public {
+        address shared = makeAddr("sharedDispatcher");
+        address other = makeAddr("otherDispatcher");
+
+        vm.startPrank(owner);
+        cashModule.setSettlementDispatcher(BinSponsor.Corporate, shared);
+        cashModule.setSettlementDispatcher(5, shared);
+
+        cashModule.setSettlementDispatcher(BinSponsor.Corporate, other);
+        assertTrue(cashModule.isAllowedLendRecipient(shared, false), "still used by ID 5");
+
+        cashModule.setSettlementDispatcher(5, other);
+        vm.stopPrank();
+        assertFalse(cashModule.isAllowedLendRecipient(shared, false), "no ID points at it");
+        assertTrue(cashModule.isAllowedLendRecipient(other, false));
+    }
+
+    function test_isAllowedLendRecipient_resettingSameDispatcherKeepsItAllowedOnce() public {
+        address corporate = makeAddr("corporateDispatcher");
+        address other = makeAddr("otherDispatcher");
+
+        vm.startPrank(owner);
+        cashModule.setSettlementDispatcher(BinSponsor.Corporate, corporate);
+        cashModule.setSettlementDispatcher(BinSponsor.Corporate, corporate);
+        cashModule.setSettlementDispatcher(BinSponsor.Corporate, other);
+        vm.stopPrank();
+
+        assertFalse(cashModule.isAllowedLendRecipient(corporate, false), "re-setting the same address does not leak a reference");
     }
 }

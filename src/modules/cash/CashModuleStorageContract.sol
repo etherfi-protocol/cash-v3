@@ -75,6 +75,10 @@ contract CashModuleStorageContract is UpgradeableProxy, ModuleBase {
         ILendGateway gateway;
         /// @notice Optional withdrawal-delay override for each module. Unconfigured modules use `withdrawalDelay`.
         mapping(address module => ModuleWithdrawalDelayConfig config) moduleWithdrawalDelayConfig;
+        /// @notice SettlementDispatcher for each bin sponsor ID above CardOrder. IDs 0-3 keep their named slots above.
+        mapping(uint8 binSponsor => address dispatcher) settlementDispatchers;
+        /// @notice How many bin sponsor IDs in `settlementDispatchers` point at each dispatcher, so it can be recognized by address
+        mapping(address dispatcher => uint256 count) settlementDispatcherRefCount;
     }
 
     struct ModuleWithdrawalDelayConfig {

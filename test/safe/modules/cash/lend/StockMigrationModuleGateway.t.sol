@@ -7,7 +7,8 @@ import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/Mes
 
 import { UUPSProxy } from "../../../../../src/UUPSProxy.sol";
 import { DebtManagerStorageContract } from "../../../../../src/debt-manager/DebtManagerStorageContract.sol";
-import { BinSponsor, ICashModule } from "../../../../../src/interfaces/ICashModule.sol";
+import { ICashModule } from "../../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../../scripts/utils/BinSponsor.sol";
 import { IDebtManager } from "../../../../../src/interfaces/IDebtManager.sol";
 import { StockMigrationModule } from "../../../../../src/migration/StockMigrationModule.sol";
 import { IAaveV4PriceFeed } from "../../../../../src/interfaces/IAaveV4PriceFeed.sol";

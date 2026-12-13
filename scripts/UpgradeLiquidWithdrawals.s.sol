@@ -6,7 +6,8 @@ import {CREATE3} from "solady/utils/CREATE3.sol";
 import { UUPSUpgradeable } from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 
 import { EtherFiDataProvider } from "../src/data-provider/EtherFiDataProvider.sol";
-import { SettlementDispatcher, BinSponsor } from "../src/settlement-dispatcher/SettlementDispatcher.sol";
+import { SettlementDispatcher } from "../src/settlement-dispatcher/SettlementDispatcher.sol";
+import { BinSponsor } from "./utils/BinSponsor.sol";
 import { EtherFiLiquidModule } from "../src/modules/etherfi/EtherFiLiquidModule.sol";
 import { OpenOceanSwapModule } from "../src/modules/openocean-swap/OpenOceanSwapModule.sol";
 import { Utils } from "./utils/Utils.sol";

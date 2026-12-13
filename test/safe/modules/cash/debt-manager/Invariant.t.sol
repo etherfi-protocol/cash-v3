@@ -7,7 +7,7 @@ import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/Mes
 import { CashModuleTestSetup, IERC20 } from "../CashModuleTestSetup.t.sol"; // Assuming a base test file exists;
 import { IDebtManager } from "../../../../../src/interfaces/IDebtManager.sol";
 import { IEtherFiSafe } from "../../../../../src/interfaces/IEtherFiSafe.sol";
-import { BinSponsor } from "../../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../../scripts/utils/BinSponsor.sol";
 import { IAggregatorV3 } from "../../../../../src/interfaces/IAggregatorV3.sol";
 import { Mode } from "../../../../../src/interfaces/ICashModule.sol";
 import { MockERC20 } from "../../../../../src/mocks/MockERC20.sol";

@@ -6,7 +6,8 @@ import { stdJson } from "forge-std/StdJson.sol";
 import { Test } from "forge-std/Test.sol";
 
 import { UUPSProxy } from "../src/UUPSProxy.sol";
-import { BinSponsor, SettlementDispatcher } from "../src/settlement-dispatcher/SettlementDispatcher.sol";
+import { SettlementDispatcher } from "../src/settlement-dispatcher/SettlementDispatcher.sol";
+import { BinSponsor } from "./utils/BinSponsor.sol";
 import { CashModuleCore } from "../src/modules/cash/CashModuleCore.sol";
 import { CashModuleSetters } from "../src/modules/cash/CashModuleSetters.sol";
 import { CashEventEmitter } from "../src/modules/cash/CashEventEmitter.sol";

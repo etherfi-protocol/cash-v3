@@ -5,7 +5,8 @@ import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import { Test } from "forge-std/Test.sol";
 
-import { BinSponsor, Cashback, ICashModule, Mode, SafeData, WithdrawalRequest } from "../../../../../src/interfaces/ICashModule.sol";
+import { Cashback, ICashModule, Mode, SafeData, WithdrawalRequest } from "../../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../../scripts/utils/BinSponsor.sol";
 import { CashVerificationLib } from "../../../../../src/libraries/CashVerificationLib.sol";
 import { CashLens } from "../../../../../src/modules/cash/CashLens.sol";
 import { LendGateway } from "../../../../../src/modules/lend-gateway/LendGateway.sol";
