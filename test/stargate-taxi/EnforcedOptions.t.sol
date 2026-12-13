@@ -65,16 +65,20 @@ contract EnforcedOptionsTest is Test {
         _checkTaxiRoutes(OPTIMISM_ETH_POOL, eids, 1 ether, true);
     }
 
-    /// @notice Checks the live Base ETH pool top-up routes. Scroll is retired product-side but
-    ///         stays configured until the factory upgrade that enables route removal, so it must
-    ///         keep taxi coverage.
+    /// @notice Checks the live Base ETH pool top-up routes. Optimism must stay live with taxi coverage.
+    ///         Scroll is retired product-side and Stargate has removed the Base to Scroll path, so a
+    ///         Scroll route only fails if it is live without taxi options: with no path, bridging
+    ///         reverts at quote time and funds cannot take the route.
     function test_baseEthPoolQuotesTaxiForTopUpRoutes() public {
         vm.createSelectFork(vm.envOr("BASE_RPC", string("https://mainnet.base.org")));
 
-        uint32[] memory eids = new uint32[](2);
-        eids[0] = SCROLL_EID;
-        eids[1] = OPTIMISM_EID;
-        _checkTaxiRoutes(BASE_ETH_POOL, eids, 1 ether, true);
+        uint32[] memory requiredEids = new uint32[](1);
+        requiredEids[0] = OPTIMISM_EID;
+        _checkTaxiRoutes(BASE_ETH_POOL, requiredEids, 1 ether, true);
+
+        uint32[] memory retiredEids = new uint32[](1);
+        retiredEids[0] = SCROLL_EID;
+        _checkTaxiRoutes(BASE_ETH_POOL, retiredEids, 1 ether, false);
     }
 
     /// @dev Checks every route and fails once at the end, so the logs list every gap in a single run.
