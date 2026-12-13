@@ -82,12 +82,7 @@ library CashLendLib {
      * @custom:throws SettlementDispatcherNotSetForBinSponsor if none is configured for the bin sponsor
      */
     function settlementDispatcher(CashModuleStorageContract.CashModuleStorage storage $, uint8 binSponsor) public view returns (address) {
-        address dispatcher;
-        if (binSponsor == 1) dispatcher = $.settlementDispatcherRain;
-        else if (binSponsor == 2) dispatcher = $.settlementDispatcherPix;
-        else if (binSponsor == 3) dispatcher = $.settlementDispatcherCardOrder;
-        else if (binSponsor == 0) dispatcher = $.settlementDispatcherReap;
-        else dispatcher = $.settlementDispatchers[binSponsor];
+        address dispatcher = $.settlementDispatchers[binSponsor];
 
         if (dispatcher == address(0)) revert SettlementDispatcherNotSetForBinSponsor();
         return dispatcher;

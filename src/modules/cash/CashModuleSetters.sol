@@ -47,7 +47,6 @@ contract CashModuleSetters is CashModuleStorageContract {
     function isAllowedLendRecipient(address to, bool isBorrow) external view returns (bool) {
         if (to == address(0)) return false;
         CashModuleStorage storage $ = _getCashModuleStorage();
-        if (to == $.settlementDispatcherReap || to == $.settlementDispatcherRain || to == $.settlementDispatcherPix || to == $.settlementDispatcherCardOrder) return true;
         if ($.settlementDispatcherRefCount[to] > 0) return true;
         return isBorrow && to == address($.debtManager);
     }
@@ -64,26 +63,8 @@ contract CashModuleSetters is CashModuleStorageContract {
         if (dispatcher == address(0)) revert InvalidInput();
 
         CashModuleStorage storage $ = _getCashModuleStorage();
-
-        if (binSponsor == 1) {
-            $.cashEventEmitter.emitSettlementDispatcherUpdated(binSponsor, $.settlementDispatcherRain, dispatcher);
-            $.settlementDispatcherRain = dispatcher;
-        } else if (binSponsor == 2) {
-            $.cashEventEmitter.emitSettlementDispatcherUpdated(binSponsor, $.settlementDispatcherPix, dispatcher);
-            $.settlementDispatcherPix = dispatcher;
-        } else if (binSponsor == 3) {
-            $.cashEventEmitter.emitSettlementDispatcherUpdated(binSponsor, $.settlementDispatcherCardOrder, dispatcher);
-            $.settlementDispatcherCardOrder = dispatcher;
-        } else if (binSponsor == 0) {
-            $.cashEventEmitter.emitSettlementDispatcherUpdated(binSponsor, $.settlementDispatcherReap, dispatcher);
-            $.settlementDispatcherReap = dispatcher;
-        } else {
-            address oldDispatcher = $.settlementDispatchers[binSponsor];
-            $.cashEventEmitter.emitSettlementDispatcherUpdated(binSponsor, oldDispatcher, dispatcher);
-            if (oldDispatcher != address(0)) $.settlementDispatcherRefCount[oldDispatcher]--;
-            $.settlementDispatcherRefCount[dispatcher]++;
-            $.settlementDispatchers[binSponsor] = dispatcher;
-        }
+        address oldDispatcher = _setSettlementDispatcher($, binSponsor, dispatcher);
+        $.cashEventEmitter.emitSettlementDispatcherUpdated(binSponsor, oldDispatcher, dispatcher);
     }
 
     /**

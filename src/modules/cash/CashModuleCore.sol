@@ -56,8 +56,8 @@ contract CashModuleCore is CashModuleStorageContract {
         $.debtManager = IDebtManager(_debtManager);
 
         if (_settlementDispatcherReap == address(0) || _settlementDispatcherRain == address(0) || _cashbackDispatcher == address(0) || _cashEventEmitter == address(0)) revert InvalidInput();
-        $.settlementDispatcherReap = _settlementDispatcherReap;
-        $.settlementDispatcherRain = _settlementDispatcherRain;
+        _setSettlementDispatcher($, 0, _settlementDispatcherReap);
+        _setSettlementDispatcher($, 1, _settlementDispatcherRain);
         $.cashbackDispatcher = ICashbackDispatcher(_cashbackDispatcher);
         $.cashEventEmitter = ICashEventEmitter(_cashEventEmitter);
 

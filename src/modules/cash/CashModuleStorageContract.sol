@@ -39,8 +39,8 @@ contract CashModuleStorageContract is UpgradeableProxy, ModuleBase {
         mapping(address safe => SafeCashConfig cashConfig) safeCashConfig;
         /// @notice Instance of the DebtManager for borrowing and repayment operations
         IDebtManager debtManager;
-        /// @notice Address of the SettlementDispatcher for Reap
-        address settlementDispatcherReap;
+        /// @notice DEPRECATED: the Reap dispatcher, moved to `settlementDispatchers[0]`
+        address DEPRECATED_settlementDispatcherReap;
         /// @notice Delay in seconds before a withdrawal request can be finalized
         uint64 withdrawalDelay;
         /// @notice Delay in seconds before spending limit changes take effect
@@ -59,25 +59,25 @@ contract CashModuleStorageContract is UpgradeableProxy, ModuleBase {
         address cashModuleSetters;
         /// @notice Cashback percentage for referrer in bps
         uint64 DEPRECATED_referrerCashbackPercentageInBps;
-        /// @notice Address of the SettlementDispatcher for Rain
-        address settlementDispatcherRain;
+        /// @notice DEPRECATED: the Rain dispatcher, moved to `settlementDispatchers[1]`
+        address DEPRECATED_settlementDispatcherRain;
         /// @notice Address of tokens that can be withdrawn from the safe
         EnumerableSetLib.AddressSet whitelistedWithdrawAssets;
         /// @notice Tracks pending cashback amounts for a token in USD for each account (safe or spender)
         mapping(address account => mapping(address token => uint256 pendingCashback)) pendingCashbackForTokenInUsd;
         /// @notice Addresses of modules that can request withdrawals on behalf of safes
         EnumerableSetLib.AddressSet whitelistedModulesCanRequestWithdraw;
-        /// @notice Address of the SettlementDispatcher for PIX
-        address settlementDispatcherPix;
-        /// @notice Address of the SettlementDispatcher for CardOrder
-        address settlementDispatcherCardOrder;
+        /// @notice DEPRECATED: the PIX dispatcher, moved to `settlementDispatchers[2]`
+        address DEPRECATED_settlementDispatcherPix;
+        /// @notice DEPRECATED: the CardOrder dispatcher, moved to `settlementDispatchers[3]`
+        address DEPRECATED_settlementDispatcherCardOrder;
         /// @notice The Aave gateway that runs position operations (borrow/withdraw/repay) on a safe's behalf
         ILendGateway gateway;
         /// @notice Optional withdrawal-delay override for each module. Unconfigured modules use `withdrawalDelay`.
         mapping(address module => ModuleWithdrawalDelayConfig config) moduleWithdrawalDelayConfig;
-        /// @notice SettlementDispatcher for each bin sponsor ID above CardOrder. IDs 0-3 keep their named slots above.
+        /// @notice SettlementDispatcher for each bin sponsor ID
         mapping(uint8 binSponsor => address dispatcher) settlementDispatchers;
-        /// @notice How many bin sponsor IDs in `settlementDispatchers` point at each dispatcher, so it can be recognized by address
+        /// @notice How many bin sponsor IDs point at each dispatcher, so a dispatcher can be recognized by address
         mapping(address dispatcher => uint256 count) settlementDispatcherRefCount;
     }
 
@@ -199,6 +199,15 @@ contract CashModuleStorageContract is UpgradeableProxy, ModuleBase {
         assembly {
             $.slot := CashModuleStorageLocation
         }
+    }
+
+    /// @dev Points a bin sponsor at a dispatcher and keeps the per-address reference count in step.
+    /// @return oldDispatcher The dispatcher the bin sponsor pointed at before, or address(0)
+    function _setSettlementDispatcher(CashModuleStorage storage $, uint8 binSponsor, address dispatcher) internal returns (address oldDispatcher) {
+        oldDispatcher = $.settlementDispatchers[binSponsor];
+        if (oldDispatcher != address(0)) $.settlementDispatcherRefCount[oldDispatcher]--;
+        $.settlementDispatcherRefCount[dispatcher]++;
+        $.settlementDispatchers[binSponsor] = dispatcher;
     }
 
     /// @dev Returns a module's configured withdrawal delay, falling back to the global delay.
