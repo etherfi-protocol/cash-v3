@@ -9,6 +9,7 @@ import { CashEventEmitter, CashModuleTestSetup } from "./CashModuleTestSetup.t.s
 import { RoleRegistry } from "../../../../src/role-registry/RoleRegistry.sol";
 import { UpgradeableProxy } from "../../../../src/utils/UpgradeableProxy.sol";
 import { CashLendLib } from "../../../../src/modules/cash/CashLendLib.sol";
+import { CashModuleStorageContract } from "../../../../src/modules/cash/CashModuleStorageContract.sol";
 
 contract CashModuleSetSettlementDispatcherTest is CashModuleTestSetup {
     function setUp() public override {
@@ -85,9 +86,10 @@ contract CashModuleSetSettlementDispatcherTest is CashModuleTestSetup {
         cashModule.setSettlementDispatcher(BinSponsor.Reap, firstDispatcher);
         assertEq(cashModule.getSettlementDispatcher(BinSponsor.Reap), firstDispatcher);
         
-        // Second update for Reap
-        cashModule.setSettlementDispatcher(BinSponsor.Reap, secondDispatcher);
-        assertEq(cashModule.getSettlementDispatcher(BinSponsor.Reap), secondDispatcher);
+        // Second update for Reap (secondDispatcher serves Rain, so Reap takes a third address)
+        address thirdDispatcher = makeAddr("thirdDispatcher");
+        cashModule.setSettlementDispatcher(BinSponsor.Reap, thirdDispatcher);
+        assertEq(cashModule.getSettlementDispatcher(BinSponsor.Reap), thirdDispatcher);
         vm.stopPrank();
     }
     
@@ -218,6 +220,7 @@ contract CashModuleSetSettlementDispatcherTest is CashModuleTestSetup {
     function testFuzz_setSettlementDispatcher_anyNewBinSponsor(uint8 binSponsor, address dispatcher) public {
         binSponsor = uint8(bound(binSponsor, BinSponsor.Corporate, type(uint8).max));
         vm.assume(dispatcher != address(0));
+        vm.assume(!cashModule.isAllowedLendRecipient(dispatcher, false)); // not already some bin sponsor's dispatcher
 
         vm.prank(owner);
         cashModule.setSettlementDispatcher(binSponsor, dispatcher);
@@ -279,21 +282,35 @@ contract CashModuleSetSettlementDispatcherTest is CashModuleTestSetup {
         assertTrue(cashModule.isAllowedLendRecipient(second, false));
     }
 
-    function test_isAllowedLendRecipient_sharedDispatcherStaysAllowedUntilLastIdMoves() public {
-        address shared = makeAddr("sharedDispatcher");
-        address other = makeAddr("otherDispatcher");
+    function test_setSettlementDispatcher_revertsWhenDispatcherServesAnotherBinSponsor() public {
+        address corporate = makeAddr("corporateDispatcher");
 
         vm.startPrank(owner);
-        cashModule.setSettlementDispatcher(BinSponsor.Corporate, shared);
-        cashModule.setSettlementDispatcher(5, shared);
+        cashModule.setSettlementDispatcher(BinSponsor.Corporate, corporate);
 
-        cashModule.setSettlementDispatcher(BinSponsor.Corporate, other);
-        assertTrue(cashModule.isAllowedLendRecipient(shared, false), "still used by ID 5");
+        vm.expectRevert(CashModuleStorageContract.SettlementDispatcherAlreadyInUse.selector);
+        cashModule.setSettlementDispatcher(5, corporate);
 
-        cashModule.setSettlementDispatcher(5, other);
+        // An existing bin sponsor's dispatcher cannot be reused either
+        address rain = cashModule.getSettlementDispatcher(BinSponsor.Rain);
+        vm.expectRevert(CashModuleStorageContract.SettlementDispatcherAlreadyInUse.selector);
+        cashModule.setSettlementDispatcher(BinSponsor.Corporate, rain);
         vm.stopPrank();
-        assertFalse(cashModule.isAllowedLendRecipient(shared, false), "no ID points at it");
-        assertTrue(cashModule.isAllowedLendRecipient(other, false));
+
+        assertEq(cashModule.getSettlementDispatcher(BinSponsor.Corporate), corporate);
+    }
+
+    function test_setSettlementDispatcher_releasedDispatcherCanServeAnotherBinSponsor() public {
+        address dispatcher = makeAddr("movingDispatcher");
+
+        vm.startPrank(owner);
+        cashModule.setSettlementDispatcher(BinSponsor.Corporate, dispatcher);
+        cashModule.setSettlementDispatcher(BinSponsor.Corporate, makeAddr("replacement"));
+        cashModule.setSettlementDispatcher(5, dispatcher);
+        vm.stopPrank();
+
+        assertEq(cashModule.getSettlementDispatcher(5), dispatcher);
+        assertTrue(cashModule.isAllowedLendRecipient(dispatcher, false));
     }
 
     function test_isAllowedLendRecipient_resettingSameDispatcherKeepsItAllowedOnce() public {

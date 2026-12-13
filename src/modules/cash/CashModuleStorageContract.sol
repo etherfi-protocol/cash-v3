@@ -77,8 +77,8 @@ contract CashModuleStorageContract is UpgradeableProxy, ModuleBase {
         mapping(address module => ModuleWithdrawalDelayConfig config) moduleWithdrawalDelayConfig;
         /// @notice SettlementDispatcher for each bin sponsor ID
         mapping(uint8 binSponsor => address dispatcher) settlementDispatchers;
-        /// @notice How many bin sponsor IDs point at each dispatcher, so a dispatcher can be recognized by address
-        mapping(address dispatcher => uint256 count) settlementDispatcherRefCount;
+        /// @notice Whether an address is the settlement dispatcher of some bin sponsor ID. Each dispatcher serves one ID.
+        mapping(address dispatcher => bool) isSettlementDispatcher;
     }
 
     struct ModuleWithdrawalDelayConfig {
@@ -148,6 +148,9 @@ contract CashModuleStorageContract is UpgradeableProxy, ModuleBase {
     /// @notice Error thrown when Settlement Dispatcher address is not set for the bin sponsor
     error SettlementDispatcherNotSetForBinSponsor();
 
+    /// @notice Error thrown when a dispatcher is already the settlement dispatcher of another bin sponsor
+    error SettlementDispatcherAlreadyInUse();
+
     /// @notice Error thrown when trying to withdraw an non whitelisted asset
     /// @param asset The address of the invalid asset
     error InvalidWithdrawAsset(address asset);
@@ -201,12 +204,16 @@ contract CashModuleStorageContract is UpgradeableProxy, ModuleBase {
         }
     }
 
-    /// @dev Points a bin sponsor at a dispatcher and keeps the per-address reference count in step.
+    /// @dev Points a bin sponsor at a dispatcher. A dispatcher serves one bin sponsor, so the old one is released
+    ///      and an address already used by another bin sponsor is rejected. Re-setting the same pair is a no-op.
     /// @return oldDispatcher The dispatcher the bin sponsor pointed at before, or address(0)
+    /// @custom:throws SettlementDispatcherAlreadyInUse if `dispatcher` serves another bin sponsor
     function _setSettlementDispatcher(CashModuleStorage storage $, uint8 binSponsor, address dispatcher) internal returns (address oldDispatcher) {
         oldDispatcher = $.settlementDispatchers[binSponsor];
-        if (oldDispatcher != address(0)) $.settlementDispatcherRefCount[oldDispatcher]--;
-        $.settlementDispatcherRefCount[dispatcher]++;
+        if (oldDispatcher == dispatcher) return oldDispatcher;
+        if ($.isSettlementDispatcher[dispatcher]) revert SettlementDispatcherAlreadyInUse();
+        if (oldDispatcher != address(0)) $.isSettlementDispatcher[oldDispatcher] = false;
+        $.isSettlementDispatcher[dispatcher] = true;
         $.settlementDispatchers[binSponsor] = dispatcher;
     }
 

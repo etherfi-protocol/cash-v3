@@ -47,7 +47,7 @@ contract CashModuleSetters is CashModuleStorageContract {
     function isAllowedLendRecipient(address to, bool isBorrow) external view returns (bool) {
         if (to == address(0)) return false;
         CashModuleStorage storage $ = _getCashModuleStorage();
-        if ($.settlementDispatcherRefCount[to] > 0) return true;
+        if ($.isSettlementDispatcher[to]) return true;
         return isBorrow && to == address($.debtManager);
     }
 
