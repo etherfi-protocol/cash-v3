@@ -29,7 +29,7 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
         SetFraxConfig,
         SetMidasRedemptionVault,
         SetLiquidAssetWithdrawQueue,
-        SetRefundTransferBlocked
+        SetRefundTransferAllowed
     }
 
     bytes32 constant SETTINGS_TIMELOCK_ROLE = keccak256("SETTLEMENT_DISPATCHER_TIMELOCK_ROLE");
@@ -107,8 +107,8 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
         _assertSettingsTimelockOnly(AdminFn.SetCCTPConfig);
     }
 
-    function test_setRefundTransferBlocked_onRainAndReap_onlySettingsTimelock() public {
-        _assertSettingsTimelockOnly(AdminFn.SetRefundTransferBlocked);
+    function test_setRefundTransferAllowed_onRainAndReap_onlySettingsTimelock() public {
+        _assertSettingsTimelockOnly(AdminFn.SetRefundTransferAllowed);
     }
 
     function test_setFraxConfig_onRainAndReap_onlySettingsTimelock() public {
@@ -168,8 +168,8 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
         _assertAdminTimelockOnlyOnPixAndCardOrder(AdminFn.SetLiquidAssetWithdrawQueue);
     }
 
-    function test_setRefundTransferBlocked_onPixAndCardOrder_onlyAdminTimelock() public {
-        _assertAdminTimelockOnlyOnPixAndCardOrder(AdminFn.SetRefundTransferBlocked);
+    function test_setRefundTransferAllowed_onPixAndCardOrder_onlyAdminTimelock() public {
+        _assertAdminTimelockOnlyOnPixAndCardOrder(AdminFn.SetRefundTransferAllowed);
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -252,12 +252,12 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
             d.setMidasRedemptionVault(address(token), target);
         } else if (fn == AdminFn.SetLiquidAssetWithdrawQueue) {
             d.setLiquidAssetWithdrawQueue(target, boringQueue);
-        } else if (fn == AdminFn.SetRefundTransferBlocked) {
+        } else if (fn == AdminFn.SetRefundTransferAllowed) {
             address[] memory tokens = new address[](1);
             tokens[0] = address(token);
-            bool[] memory blocked = new bool[](1);
-            blocked[0] = true;
-            d.setRefundTransferBlocked(tokens, blocked);
+            bool[] memory allowed = new bool[](1);
+            allowed[0] = true;
+            d.setRefundTransferAllowed(tokens, allowed);
         }
     }
 
@@ -280,8 +280,8 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
             assertEq(d.getMidasRedemptionVault(address(token)), target, "midas vault");
         } else if (fn == AdminFn.SetLiquidAssetWithdrawQueue) {
             assertEq(d.getLiquidAssetWithdrawQueue(target), boringQueue, "liquid queue");
-        } else if (fn == AdminFn.SetRefundTransferBlocked) {
-            assertTrue(d.isRefundTransferBlocked(address(token)), "refund transfer blocked");
+        } else if (fn == AdminFn.SetRefundTransferAllowed) {
+            assertTrue(d.isRefundTransferAllowed(address(token)), "refund transfer allowed");
         }
     }
 }

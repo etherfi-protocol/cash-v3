@@ -54,7 +54,7 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     bytes32 public constant SETTLEMENT_DISPATCHER_BRIDGER_ROLE = keccak256("SETTLEMENT_DISPATCHER_BRIDGER_ROLE");
 
     /**
-     * @notice Role identifier for the timelock that controls withdrawals, settlement routing, redemption config and the refund transfer blocklist on Rain and Reap dispatchers
+     * @notice Role identifier for the timelock that controls withdrawals, settlement routing, redemption config and the refund transfer allowlist on Rain and Reap dispatchers
      * @dev Required instead of ADMIN_TIMELOCK_ROLE by functions guarded with onlySettingsTimelock when binSponsor is Rain or Reap
      */
     bytes32 public constant SETTLEMENT_DISPATCHER_TIMELOCK_ROLE = keccak256("SETTLEMENT_DISPATCHER_TIMELOCK_ROLE");
@@ -116,8 +116,8 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
         uint256 cctpMaxFee;
         /// @notice CCTP minimum finality threshold
         uint32 cctpMinFinalityThreshold;
-        /// @notice Tokens that transferFundsToRefundWallet must not move
-        mapping(address token => bool blocked) refundTransferBlocked;
+        /// @notice Tokens that transferFundsToRefundWallet may move; every other token reverts
+        mapping(address token => bool allowed) refundTransferAllowed;
     }
 
     /**
@@ -150,7 +150,7 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     
     /**
      * @notice Emitted when funds are withdrawn from the contract
-     * @param token Address of the token that was withdrawn (ETH for native ETH)
+     * @param token Address of the token that was withdrawn (0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE, Constants.ETH, for native ETH)
      * @param amount Amount of tokens or ETH that was withdrawn
      * @param recipient Address that received the withdrawn funds
      */
@@ -195,11 +195,11 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     event RefundWalletSet(address indexed refundWallet);
 
     /**
-     * @notice Emitted when a token is added to or removed from the refund transfer blocklist
-     * @param token Address of the token (ETH for native ETH)
-     * @param blocked True if transferFundsToRefundWallet must reject the token
+     * @notice Emitted when a token is added to or removed from the refund transfer allowlist
+     * @param token Address of the token (0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE, Constants.ETH, for native ETH)
+     * @param allowed True if transferFundsToRefundWallet may move the token
      */
-    event RefundTransferBlockedSet(address indexed token, bool blocked);
+    event RefundTransferAllowedSet(address indexed token, bool allowed);
 
     /**
      * @notice Emitted when Frax config is set
@@ -321,9 +321,9 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     error RefundWalletNotSet();
 
     /**
-     * @notice Thrown when transferring a token on the refund transfer blocklist to the refund wallet
+     * @notice Thrown when transferring a token that is not on the refund transfer allowlist to the refund wallet
      */
-    error RefundTransferBlocked();
+    error RefundTransferNotAllowed();
 
     /**
      * @notice Thrown when the return amount is less than min return
@@ -508,31 +508,31 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     }
 
     /**
-     * @notice Adds tokens to or removes them from the refund transfer blocklist
+     * @notice Adds tokens to or removes them from the refund transfer allowlist
      * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
-     * @param tokens Array of token addresses to configure (ETH for native ETH)
-     * @param blocked Array of flags; true blocks transferFundsToRefundWallet for the token, false unblocks it
+     * @param tokens Array of token addresses to configure (0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE, Constants.ETH, for native ETH)
+     * @param allowed Array of flags; true lets transferFundsToRefundWallet move the token, false stops it
      * @custom:throws ArrayLengthMismatch If arrays have different lengths
      * @custom:throws InvalidValue If any token is address(0)
      */
-    function setRefundTransferBlocked(address[] calldata tokens, bool[] calldata blocked) external onlySettingsTimelock {
-        if (tokens.length != blocked.length) revert ArrayLengthMismatch();
+    function setRefundTransferAllowed(address[] calldata tokens, bool[] calldata allowed) external onlySettingsTimelock {
+        if (tokens.length != allowed.length) revert ArrayLengthMismatch();
         SettlementDispatcherV2Storage storage $ = _getSettlementDispatcherV2Storage();
         for (uint256 i = 0; i < tokens.length;) {
             if (tokens[i] == address(0)) revert InvalidValue();
-            $.refundTransferBlocked[tokens[i]] = blocked[i];
-            emit RefundTransferBlockedSet(tokens[i], blocked[i]);
+            $.refundTransferAllowed[tokens[i]] = allowed[i];
+            emit RefundTransferAllowedSet(tokens[i], allowed[i]);
             unchecked { ++i; }
         }
     }
 
     /**
-     * @notice Returns whether transferFundsToRefundWallet rejects a token
-     * @param token Address of the token to query (ETH for native ETH)
-     * @return True if the token is on the refund transfer blocklist
+     * @notice Returns whether transferFundsToRefundWallet may move a token
+     * @param token Address of the token to query (0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE, Constants.ETH, for native ETH)
+     * @return True if the token is on the refund transfer allowlist
      */
-    function isRefundTransferBlocked(address token) external view returns (bool) {
-        return _getSettlementDispatcherV2Storage().refundTransferBlocked[token];
+    function isRefundTransferAllowed(address token) external view returns (bool) {
+        return _getSettlementDispatcherV2Storage().refundTransferAllowed[token];
     }
 
     /**
@@ -709,13 +709,13 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
      * @dev Only callable by addresses with SETTLEMENT_DISPATCHER_BRIDGER_ROLE
      * @param asset Address of the token to transfer 
      * @param amount Amount of tokens to transfer
-     * @custom:throws RefundTransferBlocked If the asset is on the refund transfer blocklist
+     * @custom:throws RefundTransferNotAllowed If the asset is not on the refund transfer allowlist
      * @custom:throws RefundWalletNotSet If the refund wallet address is not set
      * @custom:throws CannotWithdrawZeroAmount If attempting to withdraw zero tokens or ETH
      * @custom:throws WithdrawFundsFailed If ETH transfer fails
      */
     function transferFundsToRefundWallet(address asset, uint256 amount) external nonReentrant onlyRole(SETTLEMENT_DISPATCHER_BRIDGER_ROLE) {
-        if (_getSettlementDispatcherV2Storage().refundTransferBlocked[asset]) revert RefundTransferBlocked();
+        if (!_getSettlementDispatcherV2Storage().refundTransferAllowed[asset]) revert RefundTransferNotAllowed();
         address refundWallet = getRefundWallet();
         if (refundWallet == address(0)) revert RefundWalletNotSet();
         amount = _withdrawFunds(asset, refundWallet, amount);
@@ -861,7 +861,7 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     /**
      * @notice Withdraws tokens or ETH from the contract
      * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
-     * @param token Address of the token to withdraw (ETH for native ETH)
+     * @param token Address of the token to withdraw (0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE, Constants.ETH, for native ETH)
      * @param recipient Address to receive the withdrawn funds
      * @param amount Amount to withdraw (0 to withdraw all)
      * @custom:throws InvalidValue If recipient is address(0)
