@@ -14,9 +14,9 @@ import { UpgradeableProxy } from "../../../../../src/utils/UpgradeableProxy.sol"
 
 /**
  * @notice Access control for the SettlementDispatcherV2 admin functions across every bin sponsor.
- * @dev On Rain and Reap, the settlement-critical setters and withdrawals require
- *      SETTLEMENT_DISPATCHER_TIMELOCK_ROLE and revert `Unauthorized` for anyone else, including
- *      ADMIN_TIMELOCK_ROLE holders. Only setRefundWallet stays on ADMIN_TIMELOCK_ROLE.
+ * @dev On Rain and Reap, withdrawFunds, setSettlementRecipients, setDestinationData and
+ *      setRefundTransferAllowed require SETTLEMENT_DISPATCHER_TIMELOCK_ROLE and revert `Unauthorized` for
+ *      anyone else, including ADMIN_TIMELOCK_ROLE holders. Every other admin function stays on ADMIN_TIMELOCK_ROLE.
  *      On PIX, CardOrder and Corporate every admin function stays on ADMIN_TIMELOCK_ROLE.
  */
 contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
@@ -105,24 +105,8 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
         _assertSettingsTimelockOnly(AdminFn.SetDestinationData);
     }
 
-    function test_setCCTPConfig_onRainAndReap_onlySettingsTimelock() public {
-        _assertSettingsTimelockOnly(AdminFn.SetCCTPConfig);
-    }
-
     function test_setRefundTransferAllowed_onRainAndReap_onlySettingsTimelock() public {
         _assertSettingsTimelockOnly(AdminFn.SetRefundTransferAllowed);
-    }
-
-    function test_setFraxConfig_onRainAndReap_onlySettingsTimelock() public {
-        _assertSettingsTimelockOnly(AdminFn.SetFraxConfig);
-    }
-
-    function test_setMidasRedemptionVault_onRainAndReap_onlySettingsTimelock() public {
-        _assertSettingsTimelockOnly(AdminFn.SetMidasRedemptionVault);
-    }
-
-    function test_setLiquidAssetWithdrawQueue_onRainAndReap_onlySettingsTimelock() public {
-        _assertSettingsTimelockOnly(AdminFn.SetLiquidAssetWithdrawQueue);
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -130,8 +114,23 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
     // ═══════════════════════════════════════════════════════════════
 
     function test_setRefundWallet_onRainAndReap_onlyAdminTimelock() public {
-        _assertAdminTimelockOnly(BinSponsor.Rain, AdminFn.SetRefundWallet);
-        _assertAdminTimelockOnly(BinSponsor.Reap, AdminFn.SetRefundWallet);
+        _assertAdminTimelockOnlyOnRainAndReap(AdminFn.SetRefundWallet);
+    }
+
+    function test_setCCTPConfig_onRainAndReap_onlyAdminTimelock() public {
+        _assertAdminTimelockOnlyOnRainAndReap(AdminFn.SetCCTPConfig);
+    }
+
+    function test_setFraxConfig_onRainAndReap_onlyAdminTimelock() public {
+        _assertAdminTimelockOnlyOnRainAndReap(AdminFn.SetFraxConfig);
+    }
+
+    function test_setMidasRedemptionVault_onRainAndReap_onlyAdminTimelock() public {
+        _assertAdminTimelockOnlyOnRainAndReap(AdminFn.SetMidasRedemptionVault);
+    }
+
+    function test_setLiquidAssetWithdrawQueue_onRainAndReap_onlyAdminTimelock() public {
+        _assertAdminTimelockOnlyOnRainAndReap(AdminFn.SetLiquidAssetWithdrawQueue);
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -202,6 +201,11 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
         _expectRevertAs(d, fn, settingsTimelock, abi.encodeWithSelector(RoleRegistry.OnlyAdminTimelock.selector));
         _expectRevertAs(d, fn, randomCaller, abi.encodeWithSelector(RoleRegistry.OnlyAdminTimelock.selector));
         _expectSuccessAs(d, fn, adminTimelock);
+    }
+
+    function _assertAdminTimelockOnlyOnRainAndReap(AdminFn fn) internal {
+        _assertAdminTimelockOnly(BinSponsor.Rain, fn);
+        _assertAdminTimelockOnly(BinSponsor.Reap, fn);
     }
 
     function _assertAdminTimelockOnlyOnOtherSponsors(AdminFn fn) internal {

@@ -54,7 +54,7 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     bytes32 public constant SETTLEMENT_DISPATCHER_BRIDGER_ROLE = keccak256("SETTLEMENT_DISPATCHER_BRIDGER_ROLE");
 
     /**
-     * @notice Role identifier for the timelock that controls withdrawals, settlement routing, redemption config and the refund transfer allowlist on Rain and Reap dispatchers
+     * @notice Role identifier for the timelock that controls withdrawals, settlement routing and the refund transfer allowlist on Rain and Reap dispatchers
      * @dev Required instead of ADMIN_TIMELOCK_ROLE by functions guarded with onlySettingsTimelock when binSponsor is Rain or Reap
      */
     bytes32 public constant SETTLEMENT_DISPATCHER_TIMELOCK_ROLE = keccak256("SETTLEMENT_DISPATCHER_TIMELOCK_ROLE");
@@ -465,13 +465,13 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Function to set the liquid asset withdraw queue 
-     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
+     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE)
      * @param asset Address of the liquid asset
      * @param boringQueue Address of the boring queue
      * @custom:throws InvalidValue If any address parameter is zero
      * @custom:throws InvalidBoringQueue If the queue does not belong to the liquid asset
      */
-    function setLiquidAssetWithdrawQueue(address asset, address boringQueue) external onlySettingsTimelock {
+    function setLiquidAssetWithdrawQueue(address asset, address boringQueue) external onlyAdminTimelock {
         if (asset == address(0) || boringQueue == address(0)) revert InvalidValue();
         if (asset != address(IBoringOnChainQueue(boringQueue).boringVault())) revert InvalidBoringQueue();
 
@@ -543,14 +543,14 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Sets the Frax config for sync and async redeem
-     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
+     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE)
      * @param _fraxUsd Address of the Frax USD token
      * @param _fraxCustodian Address of the Frax custodian (for sync redeem)
      * @param _fraxRemoteHop Address of the Frax RemoteHop contract (for async redeem via LayerZero OFT)
      * @param _fraxAsyncRedeemRecipient Recipient address on Ethereum for async Frax redemptions
      * @custom:throws InvalidValue If fraxUsd or fraxCustodian is zero
      */
-    function setFraxConfig(address _fraxUsd, address _fraxCustodian, address _fraxRemoteHop, address _fraxAsyncRedeemRecipient) external onlySettingsTimelock {
+    function setFraxConfig(address _fraxUsd, address _fraxCustodian, address _fraxRemoteHop, address _fraxAsyncRedeemRecipient) external onlyAdminTimelock {
         if (_fraxUsd == address(0) || _fraxCustodian == address(0)) revert InvalidValue();
         SettlementDispatcherV2Storage storage $ = _getSettlementDispatcherV2Storage();
         $.fraxUsd = _fraxUsd;
@@ -574,12 +574,12 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Sets the Midas redemption vault for a Midas token (e.g. Liquid Reserve)
-     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
+     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE)
      * @param midasToken Address of the Midas token
      * @param redemptionVault Address of the redemption vault
      * @custom:throws InvalidValue If any address is zero
      */
-    function setMidasRedemptionVault(address midasToken, address redemptionVault) external onlySettingsTimelock {
+    function setMidasRedemptionVault(address midasToken, address redemptionVault) external onlyAdminTimelock {
         if (midasToken == address(0) || redemptionVault == address(0)) revert InvalidValue();
         _getSettlementDispatcherV2Storage().midasRedemptionVault[midasToken] = redemptionVault;
         emit MidasRedemptionVaultSet(midasToken, redemptionVault);
@@ -975,13 +975,13 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Sets CCTP configuration for cross-chain USDC bridging
-     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
+     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE)
      * @param _tokenMessenger Address of the CCTP TokenMessenger contract
      * @param _destinationDomain CCTP destination domain (e.g. 0 for Ethereum)
      * @param _maxFee Maximum fee in burn token units (0 for standard transfer)
      * @param _minFinalityThreshold Minimum finality threshold for attestation
      */
-    function setCCTPConfig(address _tokenMessenger, uint32 _destinationDomain, uint256 _maxFee, uint32 _minFinalityThreshold) external onlySettingsTimelock {
+    function setCCTPConfig(address _tokenMessenger, uint32 _destinationDomain, uint256 _maxFee, uint32 _minFinalityThreshold) external onlyAdminTimelock {
         if (_tokenMessenger == address(0)) revert InvalidValue();
         SettlementDispatcherV2Storage storage $ = _getSettlementDispatcherV2Storage();
         $.cctpTokenMessenger = _tokenMessenger;
