@@ -89,6 +89,10 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
         assertEq(dispatchers[BinSponsor.Corporate].settingsTimelockRole(), ADMIN_TIMELOCK_ROLE);
     }
 
+    function test_settingsTimelockRole_isAdminTimelockRole_onUnlistedSponsorId() public {
+        assertEq(_deploy(type(uint8).max).settingsTimelockRole(), ADMIN_TIMELOCK_ROLE);
+    }
+
     // ═══════════════════════════════════════════════════════════════
     //          RAIN AND REAP: SETTINGS TIMELOCK FUNCTIONS
     // ═══════════════════════════════════════════════════════════════
