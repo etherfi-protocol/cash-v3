@@ -5,7 +5,7 @@ import { Test } from "forge-std/Test.sol";
 
 import { UUPSProxy } from "../../../../../src/UUPSProxy.sol";
 import { IBoringOnChainQueue } from "../../../../../src/interfaces/IBoringOnChainQueue.sol";
-import { BinSponsor } from "../../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../../scripts/utils/BinSponsor.sol";
 import { MockERC20 } from "../../../../../src/mocks/MockERC20.sol";
 import { RoleRegistry } from "../../../../../src/role-registry/RoleRegistry.sol";
 import { SettlementDispatcherV2 } from "../../../../../src/settlement-dispatcher/SettlementDispatcherV2.sol";
@@ -17,7 +17,7 @@ import { UpgradeableProxy } from "../../../../../src/utils/UpgradeableProxy.sol"
  * @dev On Rain and Reap, the settlement-critical setters and withdrawals require
  *      SETTLEMENT_DISPATCHER_TIMELOCK_ROLE and revert `Unauthorized` for anyone else, including
  *      ADMIN_TIMELOCK_ROLE holders. Only setRefundWallet stays on ADMIN_TIMELOCK_ROLE.
- *      On PIX and CardOrder every admin function stays on ADMIN_TIMELOCK_ROLE.
+ *      On PIX, CardOrder and Corporate every admin function stays on ADMIN_TIMELOCK_ROLE.
  */
 contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
     enum AdminFn {
@@ -47,7 +47,7 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
     address target = makeAddr("target");
     address boringQueue = makeAddr("boringQueue");
 
-    mapping(BinSponsor => SettlementDispatcherV2) dispatchers;
+    mapping(uint8 => SettlementDispatcherV2) dispatchers;
 
     function setUp() public {
         vm.mockCall(dataProvider, abi.encodeWithSignature("getRefundWallet()"), abi.encode(makeAddr("defaultRefund")));
@@ -67,6 +67,7 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
         dispatchers[BinSponsor.Reap] = _deploy(BinSponsor.Reap);
         dispatchers[BinSponsor.PIX] = _deploy(BinSponsor.PIX);
         dispatchers[BinSponsor.CardOrder] = _deploy(BinSponsor.CardOrder);
+        dispatchers[BinSponsor.Corporate] = _deploy(BinSponsor.Corporate);
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -82,9 +83,10 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
         assertEq(dispatchers[BinSponsor.Reap].settingsTimelockRole(), SETTINGS_TIMELOCK_ROLE);
     }
 
-    function test_settingsTimelockRole_isAdminTimelockRole_onPixAndCardOrder() public view {
+    function test_settingsTimelockRole_isAdminTimelockRole_onPixCardOrderAndCorporate() public view {
         assertEq(dispatchers[BinSponsor.PIX].settingsTimelockRole(), ADMIN_TIMELOCK_ROLE);
         assertEq(dispatchers[BinSponsor.CardOrder].settingsTimelockRole(), ADMIN_TIMELOCK_ROLE);
+        assertEq(dispatchers[BinSponsor.Corporate].settingsTimelockRole(), ADMIN_TIMELOCK_ROLE);
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -133,50 +135,50 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
     }
 
     // ═══════════════════════════════════════════════════════════════
-    //          PIX AND CARD ORDER: EVERY ADMIN FUNCTION
+    //          PIX, CARD ORDER AND CORPORATE: EVERY ADMIN FUNCTION
     // ═══════════════════════════════════════════════════════════════
 
-    function test_withdrawFunds_onPixAndCardOrder_onlyAdminTimelock() public {
-        _assertAdminTimelockOnlyOnPixAndCardOrder(AdminFn.WithdrawFunds);
+    function test_withdrawFunds_onPixCardOrderAndCorporate_onlyAdminTimelock() public {
+        _assertAdminTimelockOnlyOnOtherSponsors(AdminFn.WithdrawFunds);
     }
 
-    function test_setSettlementRecipients_onPixAndCardOrder_onlyAdminTimelock() public {
-        _assertAdminTimelockOnlyOnPixAndCardOrder(AdminFn.SetSettlementRecipients);
+    function test_setSettlementRecipients_onPixCardOrderAndCorporate_onlyAdminTimelock() public {
+        _assertAdminTimelockOnlyOnOtherSponsors(AdminFn.SetSettlementRecipients);
     }
 
-    function test_setDestinationData_onPixAndCardOrder_onlyAdminTimelock() public {
-        _assertAdminTimelockOnlyOnPixAndCardOrder(AdminFn.SetDestinationData);
+    function test_setDestinationData_onPixCardOrderAndCorporate_onlyAdminTimelock() public {
+        _assertAdminTimelockOnlyOnOtherSponsors(AdminFn.SetDestinationData);
     }
 
-    function test_setCCTPConfig_onPixAndCardOrder_onlyAdminTimelock() public {
-        _assertAdminTimelockOnlyOnPixAndCardOrder(AdminFn.SetCCTPConfig);
+    function test_setCCTPConfig_onPixCardOrderAndCorporate_onlyAdminTimelock() public {
+        _assertAdminTimelockOnlyOnOtherSponsors(AdminFn.SetCCTPConfig);
     }
 
-    function test_setRefundWallet_onPixAndCardOrder_onlyAdminTimelock() public {
-        _assertAdminTimelockOnlyOnPixAndCardOrder(AdminFn.SetRefundWallet);
+    function test_setRefundWallet_onPixCardOrderAndCorporate_onlyAdminTimelock() public {
+        _assertAdminTimelockOnlyOnOtherSponsors(AdminFn.SetRefundWallet);
     }
 
-    function test_setFraxConfig_onPixAndCardOrder_onlyAdminTimelock() public {
-        _assertAdminTimelockOnlyOnPixAndCardOrder(AdminFn.SetFraxConfig);
+    function test_setFraxConfig_onPixCardOrderAndCorporate_onlyAdminTimelock() public {
+        _assertAdminTimelockOnlyOnOtherSponsors(AdminFn.SetFraxConfig);
     }
 
-    function test_setMidasRedemptionVault_onPixAndCardOrder_onlyAdminTimelock() public {
-        _assertAdminTimelockOnlyOnPixAndCardOrder(AdminFn.SetMidasRedemptionVault);
+    function test_setMidasRedemptionVault_onPixCardOrderAndCorporate_onlyAdminTimelock() public {
+        _assertAdminTimelockOnlyOnOtherSponsors(AdminFn.SetMidasRedemptionVault);
     }
 
-    function test_setLiquidAssetWithdrawQueue_onPixAndCardOrder_onlyAdminTimelock() public {
-        _assertAdminTimelockOnlyOnPixAndCardOrder(AdminFn.SetLiquidAssetWithdrawQueue);
+    function test_setLiquidAssetWithdrawQueue_onPixCardOrderAndCorporate_onlyAdminTimelock() public {
+        _assertAdminTimelockOnlyOnOtherSponsors(AdminFn.SetLiquidAssetWithdrawQueue);
     }
 
-    function test_setRefundTransferAllowed_onPixAndCardOrder_onlyAdminTimelock() public {
-        _assertAdminTimelockOnlyOnPixAndCardOrder(AdminFn.SetRefundTransferAllowed);
+    function test_setRefundTransferAllowed_onPixCardOrderAndCorporate_onlyAdminTimelock() public {
+        _assertAdminTimelockOnlyOnOtherSponsors(AdminFn.SetRefundTransferAllowed);
     }
 
     // ═══════════════════════════════════════════════════════════════
     //                  HELPERS
     // ═══════════════════════════════════════════════════════════════
 
-    function _deploy(BinSponsor sponsor) internal returns (SettlementDispatcherV2) {
+    function _deploy(uint8 sponsor) internal returns (SettlementDispatcherV2) {
         address impl = address(new SettlementDispatcherV2(sponsor, dataProvider));
         address[] memory emptyTokens = new address[](0);
         SettlementDispatcherV2.DestinationData[] memory emptyDest = new SettlementDispatcherV2.DestinationData[](0);
@@ -184,7 +186,7 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
     }
 
     function _assertSettingsTimelockOnly(AdminFn fn) internal {
-        BinSponsor[2] memory sponsors = [BinSponsor.Rain, BinSponsor.Reap];
+        uint8[2] memory sponsors = [BinSponsor.Rain, BinSponsor.Reap];
         for (uint256 i = 0; i < sponsors.length; i++) {
             SettlementDispatcherV2 d = dispatchers[sponsors[i]];
 
@@ -194,7 +196,7 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
         }
     }
 
-    function _assertAdminTimelockOnly(BinSponsor sponsor, AdminFn fn) internal {
+    function _assertAdminTimelockOnly(uint8 sponsor, AdminFn fn) internal {
         SettlementDispatcherV2 d = dispatchers[sponsor];
 
         _expectRevertAs(d, fn, settingsTimelock, abi.encodeWithSelector(RoleRegistry.OnlyAdminTimelock.selector));
@@ -202,9 +204,10 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
         _expectSuccessAs(d, fn, adminTimelock);
     }
 
-    function _assertAdminTimelockOnlyOnPixAndCardOrder(AdminFn fn) internal {
+    function _assertAdminTimelockOnlyOnOtherSponsors(AdminFn fn) internal {
         _assertAdminTimelockOnly(BinSponsor.PIX, fn);
         _assertAdminTimelockOnly(BinSponsor.CardOrder, fn);
+        _assertAdminTimelockOnly(BinSponsor.Corporate, fn);
     }
 
     function _expectRevertAs(SettlementDispatcherV2 d, AdminFn fn, address caller, bytes memory revertData) internal {

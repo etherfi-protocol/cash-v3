@@ -5,7 +5,7 @@ import { Test } from "forge-std/Test.sol";
 
 import { UUPSProxy } from "../../../../../src/UUPSProxy.sol";
 import { IBoringOnChainQueue } from "../../../../../src/interfaces/IBoringOnChainQueue.sol";
-import { BinSponsor } from "../../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../../scripts/utils/BinSponsor.sol";
 import { RoleRegistry } from "../../../../../src/role-registry/RoleRegistry.sol";
 import { SettlementDispatcherV2 } from "../../../../../src/settlement-dispatcher/SettlementDispatcherV2.sol";
 

@@ -75,6 +75,12 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
      */
     uint256 public constant DUST_THRESHOLD = 1e12;
 
+    /// @dev Bin sponsor ID of Reap, matching scripts/utils/BinSponsor.sol
+    uint8 private constant BIN_SPONSOR_REAP = 0;
+
+    /// @dev Bin sponsor ID of Rain, matching scripts/utils/BinSponsor.sol
+    uint8 private constant BIN_SPONSOR_RAIN = 1;
+
     /**
      * @notice Bin Sponsor for the settlement dispatcher
      */
@@ -418,14 +424,14 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
      * @dev Returns true when the bin sponsor's settlement config must be changed through SETTLEMENT_DISPATCHER_TIMELOCK_ROLE
      */
     function _requiresSettlementDispatcherTimelock() internal view returns (bool) {
-        // Classify every new BinSponsor here: an unlisted sponsor falls back to the weaker ADMIN_TIMELOCK_ROLE
-        return binSponsor == BinSponsor.Rain || binSponsor == BinSponsor.Reap;
+        // Classify every new bin sponsor ID here: an unlisted ID (PIX, CardOrder, Corporate or any later one) falls back to the weaker ADMIN_TIMELOCK_ROLE
+        return binSponsor == BIN_SPONSOR_RAIN || binSponsor == BIN_SPONSOR_REAP;
     }
 
     /**
      * @dev Reverts unless msg.sender holds the role returned by settingsTimelockRole
      * @custom:throws Unauthorized If binSponsor is Rain or Reap and msg.sender lacks SETTLEMENT_DISPATCHER_TIMELOCK_ROLE
-     * @custom:throws OnlyAdminTimelock If binSponsor is PIX or CardOrder and msg.sender lacks ADMIN_TIMELOCK_ROLE
+     * @custom:throws OnlyAdminTimelock If binSponsor is any other ID (PIX, CardOrder, Corporate) and msg.sender lacks ADMIN_TIMELOCK_ROLE
      */
     function _checkSettingsTimelock() internal view {
         if (_requiresSettlementDispatcherTimelock()) {

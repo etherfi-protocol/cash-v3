@@ -5,7 +5,7 @@ import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { Test } from "forge-std/Test.sol";
 
 import { UUPSProxy } from "../../../../../src/UUPSProxy.sol";
-import { BinSponsor } from "../../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../../scripts/utils/BinSponsor.sol";
 import { MessagingFee } from "../../../../../src/interfaces/IOFT.sol";
 import { MockERC20 } from "../../../../../src/mocks/MockERC20.sol";
 import { RoleRegistry } from "../../../../../src/role-registry/RoleRegistry.sol";

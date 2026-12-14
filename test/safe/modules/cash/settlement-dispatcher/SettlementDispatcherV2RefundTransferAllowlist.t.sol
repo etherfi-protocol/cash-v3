@@ -4,7 +4,7 @@ pragma solidity ^0.8.28;
 import { Test } from "forge-std/Test.sol";
 
 import { UUPSProxy } from "../../../../../src/UUPSProxy.sol";
-import { BinSponsor } from "../../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../../scripts/utils/BinSponsor.sol";
 import { MockERC20 } from "../../../../../src/mocks/MockERC20.sol";
 import { RoleRegistry } from "../../../../../src/role-registry/RoleRegistry.sol";
 import { SettlementDispatcherV2 } from "../../../../../src/settlement-dispatcher/SettlementDispatcherV2.sol";
@@ -222,7 +222,7 @@ contract SettlementDispatcherV2RefundTransferAllowlistTest is Test, Constants {
     //                  HELPERS
     // ═══════════════════════════════════════════════════════════════
 
-    function _deploy(BinSponsor sponsor) internal returns (SettlementDispatcherV2) {
+    function _deploy(uint8 sponsor) internal returns (SettlementDispatcherV2) {
         address impl = address(new SettlementDispatcherV2(sponsor, dataProvider));
         address[] memory emptyTokens = new address[](0);
         SettlementDispatcherV2.DestinationData[] memory emptyDest = new SettlementDispatcherV2.DestinationData[](0);
