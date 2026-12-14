@@ -40,7 +40,10 @@ import { GnosisHelpers } from "../utils/GnosisHelpers.sol";
  * Deploy:
  *   forge script scripts/settlement-dispatcher/CorporateDispatcher3CP.s.sol --sig "deploy()" --rpc-url $OPTIMISM_RPC --private-key $PRIVATE_KEY --broadcast --verify
  *
- * Bundles and fork replay (no broadcast; applies 3CP-796 on the fork first if it has not executed):
+ * The upgrade batch names 3CP-796's operation as its timelock predecessor, so it cannot execute before 3CP-796 even
+ *         past its own delay. Upgrade Safe nonces: 15 schedule 3CP-796, 16 schedule this, 17 execute 3CP-796, 18 execute this.
+ *
+ * Bundles and fork replay (no broadcast; replays 3CP-796 in that nonce order if it has not executed):
  *   forge script scripts/settlement-dispatcher/CorporateDispatcher3CP.s.sol --rpc-url $OPTIMISM_RPC --sender 0x7D829d50aAF400B8B29B3b311F4aD70aD819DC6E --no-isolate -vvv
  */
 contract CorporateDispatcher3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCodeChecker, Test {
@@ -49,7 +52,9 @@ contract CorporateDispatcher3CP is EtherFiDeployerHelper, GnosisHelpers, Contrac
     RoleRegistry constant REGISTRY = RoleRegistry(0x5C1E3D653fcbC54Ae25c2AD9d59548D2082C687B);
     SettlementDispatcherV2 constant RAIN = SettlementDispatcherV2(payable(0x50A233C4a0Bb1d7124b0224880037d35767a501C));
 
-    address constant ADMIN_SAFE = 0xA6cf33124cb342D1c604cAC87986B965F428AAC4;
+    /// @dev The Admin Safe set up in 3CP-724 (3 of 6). The cash controller Safe 0xA6cf33124cb342D1c604cAC87986B965F428AAC4 also
+    ///      still holds these timelock roles but is not the one used for admin-timelock 3CPs.
+    address constant ADMIN_SAFE = 0x47992A4E7920EE57eb3dD06131C1a086963b240B;
     address constant ADMIN_TIMELOCK = 0x9AEb8eaa982084219d1A938D8F7B5040a1d47849;
     uint256 constant ADMIN_DELAY = 8 hours;
     address constant UPGRADE_SAFE = 0xBAf0E1af05c5ab8Bb709d13e1B6DeDd53b492588;
@@ -59,7 +64,6 @@ contract CorporateDispatcher3CP is EtherFiDeployerHelper, GnosisHelpers, Contrac
 
     /// @dev 3CP-796 (cash-v3 #386): the upgrade this one needs
     bytes32 constant OP_796 = 0x8ccb2cd1ff450a2921146f574d4b11f0c34349ceaacfe8d5fa08f78c70e45dad;
-    address constant CORE_IMPL_796 = 0x894D5895f28bEa8D7ec20818951f1afDF5E3Fa26;
     string constant BUNDLE_796_SCHEDULE = "./output/BinSponsorUint83CP-10-upgrade-safe-schedule.json";
     string constant BUNDLE_796_EXECUTE = "./output/BinSponsorUint83CP-10-upgrade-safe-execute.json";
 
@@ -133,33 +137,44 @@ contract CorporateDispatcher3CP is EtherFiDeployerHelper, GnosisHelpers, Contrac
         _checkDeployed(impl, proxy);
 
         _buildBatches(proxy);
-        string memory adminSchedule = _write("admin-safe-schedule", ADMIN_SAFE, ADMIN_TIMELOCK, _schedule(adminTargets, adminPayloads, SALT_ADMIN, ADMIN_DELAY));
-        string memory adminExecute = _write("admin-safe-execute", ADMIN_SAFE, ADMIN_TIMELOCK, _execute(adminTargets, adminPayloads, SALT_ADMIN));
-        string memory upgradeSchedule = _write("upgrade-safe-schedule", UPGRADE_SAFE, UPGRADE_TIMELOCK, _schedule(upgradeTargets, upgradePayloads, SALT_UPGRADE, UPGRADE_DELAY));
-        string memory upgradeExecute = _write("upgrade-safe-execute", UPGRADE_SAFE, UPGRADE_TIMELOCK, _execute(upgradeTargets, upgradePayloads, SALT_UPGRADE));
+        string memory adminSchedule = _write("admin-safe-schedule", ADMIN_SAFE, ADMIN_TIMELOCK, _schedule(adminTargets, adminPayloads, bytes32(0), SALT_ADMIN, ADMIN_DELAY));
+        string memory adminExecute = _write("admin-safe-execute", ADMIN_SAFE, ADMIN_TIMELOCK, _execute(adminTargets, adminPayloads, bytes32(0), SALT_ADMIN));
+        string memory upgradeSchedule = _write("upgrade-safe-schedule", UPGRADE_SAFE, UPGRADE_TIMELOCK, _schedule(upgradeTargets, upgradePayloads, OP_796, SALT_UPGRADE, UPGRADE_DELAY));
+        string memory upgradeExecute = _write("upgrade-safe-execute", UPGRADE_SAFE, UPGRADE_TIMELOCK, _execute(upgradeTargets, upgradePayloads, OP_796, SALT_UPGRADE));
         console.log("admin operation id");
         console.logBytes32(EtherFiTimelock(payable(ADMIN_TIMELOCK)).hashOperationBatch(adminTargets, new uint256[](adminTargets.length), adminPayloads, bytes32(0), SALT_ADMIN));
-        console.log("upgrade operation id");
-        console.logBytes32(EtherFiTimelock(payable(UPGRADE_TIMELOCK)).hashOperationBatch(upgradeTargets, new uint256[](upgradeTargets.length), upgradePayloads, bytes32(0), SALT_UPGRADE));
+        console.log("upgrade operation id (predecessor: 3CP-796)");
+        console.logBytes32(EtherFiTimelock(payable(UPGRADE_TIMELOCK)).hashOperationBatch(upgradeTargets, new uint256[](upgradeTargets.length), upgradePayloads, OP_796, SALT_UPGRADE));
         console.log("fork block", block.number);
 
-        _apply796IfPending();
-
-        // Admin batch: schedule, early execute fails, wait, execute
+        // Admin Safe: schedule, early execute fails, wait 8h, execute
         executeGnosisTransactionBundle(adminSchedule);
         vm.prank(ADMIN_SAFE);
-        (bool early,) = ADMIN_TIMELOCK.call(_execute(adminTargets, adminPayloads, SALT_ADMIN));
-        assertFalse(early, "admin batch executed before the delay");
+        (bool ok,) = ADMIN_TIMELOCK.call(_execute(adminTargets, adminPayloads, bytes32(0), SALT_ADMIN));
+        assertFalse(ok, "admin batch executed before the delay");
         vm.warp(block.timestamp + ADMIN_DELAY);
         executeGnosisTransactionBundle(adminExecute);
         _assertSameConfigAsRain(proxy);
 
-        // Upgrade batch: schedule, early execute fails, wait, execute
+        // Upgrade Safe in nonce order: 15 schedule 3CP-796, 16 schedule this, 17 execute 3CP-796, 18 execute this
+        EtherFiTimelock up = EtherFiTimelock(payable(UPGRADE_TIMELOCK));
+        bool pending796 = !up.isOperationDone(OP_796);
+        if (pending796 && !up.isOperation(OP_796)) executeGnosisTransactionBundle(BUNDLE_796_SCHEDULE);
         executeGnosisTransactionBundle(upgradeSchedule);
         vm.prank(UPGRADE_SAFE);
-        (early,) = UPGRADE_TIMELOCK.call(_execute(upgradeTargets, upgradePayloads, SALT_UPGRADE));
-        assertFalse(early, "upgrade batch executed before the delay");
+        (ok,) = UPGRADE_TIMELOCK.call(_execute(upgradeTargets, upgradePayloads, OP_796, SALT_UPGRADE));
+        assertFalse(ok, "upgrade batch executed before the delay");
         vm.warp(block.timestamp + UPGRADE_DELAY);
+        if (pending796) {
+            // Past the delay, the predecessor still holds it back until 3CP-796 has executed
+            vm.prank(UPGRADE_SAFE);
+            (ok,) = UPGRADE_TIMELOCK.call(_execute(upgradeTargets, upgradePayloads, OP_796, SALT_UPGRADE));
+            assertFalse(ok, "upgrade batch executed before 3CP-796");
+            if (block.timestamp < up.getTimestamp(OP_796)) vm.warp(up.getTimestamp(OP_796));
+            executeGnosisTransactionBundle(BUNDLE_796_EXECUTE);
+            require(up.isOperationDone(OP_796), "3CP-796 did not execute on the fork");
+            console.log("[FORK] 3CP-796 executed before this batch");
+        }
         executeGnosisTransactionBundle(upgradeExecute);
         _assertCorporateLive(proxy);
 
@@ -262,18 +277,6 @@ contract CorporateDispatcher3CP is EtherFiDeployerHelper, GnosisHelpers, Contrac
         cm.getSettlementDispatcher(5);
     }
 
-    /// @dev This 3CP needs 3CP-796's CashModule. On a fork where it has not executed yet, replay its bundles.
-    function _apply796IfPending() internal {
-        if (address(uint160(uint256(vm.load(CASH_MODULE, IMPL_SLOT)))) == CORE_IMPL_796) return;
-        EtherFiTimelock up = EtherFiTimelock(payable(UPGRADE_TIMELOCK));
-        if (!up.isOperation(OP_796)) executeGnosisTransactionBundle(BUNDLE_796_SCHEDULE);
-        uint256 ready = up.getTimestamp(OP_796);
-        if (block.timestamp < ready) vm.warp(ready);
-        executeGnosisTransactionBundle(BUNDLE_796_EXECUTE);
-        require(up.isOperationDone(OP_796), "3CP-796 did not execute on the fork");
-        console.log("[FORK] applied 3CP-796 first");
-    }
-
     // ── Creation code ──────────────────────────────────────────────────────────────
 
     function _implCreationCode() internal pure returns (bytes memory) {
@@ -303,12 +306,12 @@ contract CorporateDispatcher3CP is EtherFiDeployerHelper, GnosisHelpers, Contrac
 
     // ── Bundle encoding ────────────────────────────────────────────────────────────
 
-    function _schedule(address[] memory t, bytes[] memory p, bytes32 salt, uint256 delay) internal pure returns (bytes memory) {
-        return abi.encodeWithSignature("scheduleBatch(address[],uint256[],bytes[],bytes32,bytes32,uint256)", t, new uint256[](t.length), p, bytes32(0), salt, delay);
+    function _schedule(address[] memory t, bytes[] memory p, bytes32 predecessor, bytes32 salt, uint256 delay) internal pure returns (bytes memory) {
+        return abi.encodeWithSignature("scheduleBatch(address[],uint256[],bytes[],bytes32,bytes32,uint256)", t, new uint256[](t.length), p, predecessor, salt, delay);
     }
 
-    function _execute(address[] memory t, bytes[] memory p, bytes32 salt) internal pure returns (bytes memory) {
-        return abi.encodeWithSignature("executeBatch(address[],uint256[],bytes[],bytes32,bytes32)", t, new uint256[](t.length), p, bytes32(0), salt);
+    function _execute(address[] memory t, bytes[] memory p, bytes32 predecessor, bytes32 salt) internal pure returns (bytes memory) {
+        return abi.encodeWithSignature("executeBatch(address[],uint256[],bytes[],bytes32,bytes32)", t, new uint256[](t.length), p, predecessor, salt);
     }
 
     function _write(string memory step, address safe, address timelock, bytes memory data) internal returns (string memory) {

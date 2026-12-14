@@ -70,7 +70,9 @@ Adds the Corporate card program on Optimism with a settlement dispatcher configu
 
    | Bundle | Safe | Timelock | What |
    |---|---|---|---|
-   | `admin-safe-schedule`, `admin-safe-execute` | Admin Safe | admin timelock, 8h | copy Rain's settlement recipients (USDC, USDT, USD₮0, ZCHF), liquidUSD withdraw queue, Midas vaults (weEUR, liquidRESERVE, liquidRWA) and Frax config to the Corporate proxy |
-   | `upgrade-safe-schedule`, `upgrade-safe-execute` | Upgrade | upgrade timelock, 2d | `CashModule.setSettlementDispatcher(4, Corporate proxy)` |
+   | `admin-safe-schedule`, `admin-safe-execute` | Admin Safe `0x47992A4E7920EE57eb3dD06131C1a086963b240B` (nonces 34, 35) | admin timelock, 8h | copy Rain's settlement recipients (USDC, USDT, USD₮0, ZCHF), liquidUSD withdraw queue, Midas vaults (weEUR, liquidRESERVE, liquidRWA) and Frax config to the Corporate proxy |
+   | `upgrade-safe-schedule`, `upgrade-safe-execute` | Upgrade Safe (nonces 16, 18) | upgrade timelock, 2d | `CashModule.setSettlementDispatcher(4, Corporate proxy)`, with 3CP-796's operation as its timelock predecessor |
+
+   The Upgrade Safe runs both 3CPs interleaved so they execute together: 15 schedule 3CP-796, 16 schedule Corporate, 17 execute 3CP-796, 18 execute Corporate. The predecessor makes the timelock refuse the Corporate execute until 3CP-796 has executed, whatever the Safe order.
 
 Rain has no CCTP config and no refund wallet of its own (it falls back to the data provider's), so neither is set. The settlement recipients and the EURC destination are Rain's, so Corporate spends settle to the same places as Rain's until they are changed. cash-be needs `Corporate = 4` in `CashContractBinSponsor` before it routes spends to program 4.
