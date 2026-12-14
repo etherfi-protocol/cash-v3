@@ -46,3 +46,31 @@ Calls 9-12 have to be in the same batch as the upgrade. The new CashModuleCore r
 3. **Check bytecode** with `test/upgrade-bytecode-verification/VerifyOPMainnet.t.sol`. The `pending386_*` tests check the pinned implementations once they are deployed; the live checks for the eight proxies skip until the batch executes.
 
 IDs 0-3 keep their values, so cash-be's `CashContractBinSponsor` needs no change for this upgrade. It needs `Corporate = 4` before ID 4 is set.
+
+# Corporate settlement dispatcher (bin sponsor 4)
+
+Adds the Corporate card program on Optimism with a settlement dispatcher configured the same as Rain's. Needs the uint8 upgrade above (3CP-796) to have executed: only that CashModule takes program 4. `CorporateDispatcher3CP.s.sol` pins Rain's configuration and refuses to write bundles if Rain has changed since.
+
+1. **Deploy** (EOA, registered EtherFiDeployer deployer). CREATE3 pins:
+
+   | Contract | Address |
+   |---|---|
+   | SettlementDispatcherV2 implementation, program 4 | `0xcd68d68c574021E9995ed1bdc36ba5772e2193ea` |
+   | Corporate dispatcher proxy (UUPSProxy, initialized with the Cash RoleRegistry and Rain's EURC destination) | `0x74BC6BBb3F41e7f0054AaDb2b27997D266352CB7` |
+
+   ```sh
+   forge script scripts/settlement-dispatcher/CorporateDispatcher3CP.s.sol --sig "deploy()" --rpc-url $OPTIMISM_RPC --private-key $PRIVATE_KEY --broadcast --verify
+   ```
+
+2. **Generate the bundles** (no broadcast). Applies 3CP-796 on the fork first if it has not executed, rehearses the deploy, matches the implementation and proxy to a local build, replays both timelock batches and checks the Corporate configuration equals Rain's.
+
+   ```sh
+   forge script scripts/settlement-dispatcher/CorporateDispatcher3CP.s.sol --rpc-url $OPTIMISM_RPC --sender 0x7D829d50aAF400B8B29B3b311F4aD70aD819DC6E --no-isolate -vvv
+   ```
+
+   | Bundle | Safe | Timelock | What |
+   |---|---|---|---|
+   | `admin-safe-schedule`, `admin-safe-execute` | Admin Safe | admin timelock, 8h | copy Rain's settlement recipients (USDC, USDT, USD₮0, ZCHF), liquidUSD withdraw queue, Midas vaults (weEUR, liquidRESERVE, liquidRWA) and Frax config to the Corporate proxy |
+   | `upgrade-safe-schedule`, `upgrade-safe-execute` | Upgrade | upgrade timelock, 2d | `CashModule.setSettlementDispatcher(4, Corporate proxy)` |
+
+Rain has no CCTP config and no refund wallet of its own (it falls back to the data provider's), so neither is set. The settlement recipients and the EURC destination are Rain's, so Corporate spends settle to the same places as Rain's until they are changed. cash-be needs `Corporate = 4` in `CashContractBinSponsor` before it routes spends to program 4.

@@ -595,6 +595,17 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
         _verify("pending SettlementDispatcherCardOrder", PENDING_386_CARD_ORDER_IMPL, address(new SettlementDispatcherV2(BinSponsor.CardOrder, dataProviderProxy)));
     }
 
+    // ---- Pending: Corporate settlement dispatcher (bin sponsor 4) ----
+    // scripts/settlement-dispatcher/CorporateDispatcher3CP.s.sol deploys the implementation at a pinned CREATE3
+    // address. Skipped until deployed. Once the 3CP executes, add a live check next to the other dispatchers.
+
+    address constant PENDING_CORPORATE_IMPL = 0xcd68d68c574021E9995ed1bdc36ba5772e2193ea;
+
+    function test_verifyBytecode_pending_SettlementDispatcherCorporate() public {
+        vm.skip(PENDING_CORPORATE_IMPL.code.length == 0);
+        _verify("pending SettlementDispatcherCorporate", PENDING_CORPORATE_IMPL, address(new SettlementDispatcherV2(BinSponsor.Corporate, dataProviderProxy)));
+    }
+
     // ---- Helpers ----
 
     function _cash(string memory key) internal view returns (address) {
