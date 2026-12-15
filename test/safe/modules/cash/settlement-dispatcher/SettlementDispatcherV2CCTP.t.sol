@@ -85,6 +85,7 @@ contract SettlementDispatcherV2CCTPTest is Test, Constants {
         roleRegistry.grantRole(BRIDGER_ROLE, owner);
         roleRegistry.grantRole(keccak256("ADMIN_TIMELOCK_ROLE"), owner);
         roleRegistry.grantRole(dispatcher.SETTLEMENT_DISPATCHER_TIMELOCK_ROLE(), owner);
+        dispatcher.setUseSettlementDispatcherTimelock(true);
         roleRegistry.grantRole(BRIDGER_ROLE, bridger);
 
         // Configure CCTP

@@ -14,10 +14,12 @@ import { UpgradeableProxy } from "../../../../../src/utils/UpgradeableProxy.sol"
 
 /**
  * @notice Access control for the SettlementDispatcherV2 admin functions across every bin sponsor.
- * @dev On Rain and Reap, withdrawFunds, setSettlementRecipients, setDestinationData and
- *      setRefundTransferAllowed require SETTLEMENT_DISPATCHER_TIMELOCK_ROLE and revert `Unauthorized` for
- *      anyone else, including ADMIN_TIMELOCK_ROLE holders. Every other admin function stays on ADMIN_TIMELOCK_ROLE.
- *      On PIX, CardOrder and Corporate every admin function stays on ADMIN_TIMELOCK_ROLE.
+ * @dev Every dispatcher starts with useSettlementDispatcherTimelock false. setUp has the upgrade timelock (the
+ *      role registry owner) set it to true on Rain and Reap, matching the planned rollout. Where it is true,
+ *      withdrawFunds, setSettlementRecipients, setDestinationData and setRefundTransferAllowed require
+ *      SETTLEMENT_DISPATCHER_TIMELOCK_ROLE and revert `Unauthorized` for anyone else, including ADMIN_TIMELOCK_ROLE
+ *      holders. Every other admin function stays on ADMIN_TIMELOCK_ROLE. Where it is false (PIX, CardOrder and
+ *      Corporate here), every admin function stays on ADMIN_TIMELOCK_ROLE.
  */
 contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
     enum AdminFn {
@@ -68,6 +70,11 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
         dispatchers[BinSponsor.PIX] = _deploy(BinSponsor.PIX);
         dispatchers[BinSponsor.CardOrder] = _deploy(BinSponsor.CardOrder);
         dispatchers[BinSponsor.Corporate] = _deploy(BinSponsor.Corporate);
+
+        vm.startPrank(owner);
+        dispatchers[BinSponsor.Rain].setUseSettlementDispatcherTimelock(true);
+        dispatchers[BinSponsor.Reap].setUseSettlementDispatcherTimelock(true);
+        vm.stopPrank();
     }
 
     // ═══════════════════════════════════════════════════════════════
@@ -89,8 +96,73 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
         assertEq(dispatchers[BinSponsor.Corporate].settingsTimelockRole(), ADMIN_TIMELOCK_ROLE);
     }
 
-    function test_settingsTimelockRole_isAdminTimelockRole_onUnlistedSponsorId() public {
-        assertEq(_deploy(type(uint8).max).settingsTimelockRole(), ADMIN_TIMELOCK_ROLE);
+    // ═══════════════════════════════════════════════════════════════
+    //          USE SETTLEMENT DISPATCHER TIMELOCK CONFIG
+    // ═══════════════════════════════════════════════════════════════
+
+    function test_useSettlementDispatcherTimelock_defaultsToFalse_onEverySponsor() public {
+        uint8[6] memory sponsors = [BinSponsor.Reap, BinSponsor.Rain, BinSponsor.PIX, BinSponsor.CardOrder, BinSponsor.Corporate, type(uint8).max];
+        for (uint256 i = 0; i < sponsors.length; i++) {
+            SettlementDispatcherV2 d = _deploy(sponsors[i]);
+            assertFalse(d.useSettlementDispatcherTimelock());
+            assertEq(d.settingsTimelockRole(), ADMIN_TIMELOCK_ROLE);
+        }
+    }
+
+    function test_setUseSettlementDispatcherTimelock_setsAndEmits() public {
+        SettlementDispatcherV2 d = dispatchers[BinSponsor.Corporate];
+
+        vm.expectEmit(address(d));
+        emit SettlementDispatcherV2.UseSettlementDispatcherTimelockSet(true);
+        vm.prank(owner);
+        d.setUseSettlementDispatcherTimelock(true);
+
+        assertTrue(d.useSettlementDispatcherTimelock());
+        assertEq(d.settingsTimelockRole(), SETTINGS_TIMELOCK_ROLE);
+    }
+
+    function test_setUseSettlementDispatcherTimelock_onlyUpgradeTimelock() public {
+        address[3] memory callers = [adminTimelock, settingsTimelock, randomCaller];
+        for (uint256 i = 0; i < callers.length; i++) {
+            vm.prank(callers[i]);
+            vm.expectRevert(RoleRegistry.OnlyUpgrader.selector);
+            dispatchers[BinSponsor.Rain].setUseSettlementDispatcherTimelock(false);
+
+            vm.prank(callers[i]);
+            vm.expectRevert(RoleRegistry.OnlyUpgrader.selector);
+            dispatchers[BinSponsor.PIX].setUseSettlementDispatcherTimelock(true);
+        }
+        assertTrue(dispatchers[BinSponsor.Rain].useSettlementDispatcherTimelock());
+        assertFalse(dispatchers[BinSponsor.PIX].useSettlementDispatcherTimelock());
+    }
+
+    function test_setUseSettlementDispatcherTimelock_false_movesSettingsBackToAdminTimelock() public {
+        vm.prank(owner);
+        dispatchers[BinSponsor.Rain].setUseSettlementDispatcherTimelock(false);
+
+        assertEq(dispatchers[BinSponsor.Rain].settingsTimelockRole(), ADMIN_TIMELOCK_ROLE);
+        _assertAdminTimelockOnly(BinSponsor.Rain, AdminFn.WithdrawFunds);
+        _assertAdminTimelockOnly(BinSponsor.Rain, AdminFn.SetRefundTransferAllowed);
+    }
+
+    function test_setUseSettlementDispatcherTimelock_true_movesSettingsToSettlementDispatcherTimelock() public {
+        vm.prank(owner);
+        dispatchers[BinSponsor.Corporate].setUseSettlementDispatcherTimelock(true);
+
+        SettlementDispatcherV2 d = dispatchers[BinSponsor.Corporate];
+        _expectRevertAs(d, AdminFn.WithdrawFunds, adminTimelock, abi.encodeWithSelector(UpgradeableProxy.Unauthorized.selector));
+        _expectSuccessAs(d, AdminFn.WithdrawFunds, settingsTimelock);
+        _assertAdminTimelockOnly(BinSponsor.Corporate, AdminFn.SetRefundWallet);
+    }
+
+    function test_setUseSettlementDispatcherTimelock_inUpgradeToAndCall() public {
+        SettlementDispatcherV2 d = dispatchers[BinSponsor.PIX];
+        address newImpl = address(new SettlementDispatcherV2(BinSponsor.PIX, dataProvider));
+
+        vm.prank(owner);
+        d.upgradeToAndCall(newImpl, abi.encodeCall(SettlementDispatcherV2.setUseSettlementDispatcherTimelock, (true)));
+
+        assertTrue(d.useSettlementDispatcherTimelock());
     }
 
     // ═══════════════════════════════════════════════════════════════

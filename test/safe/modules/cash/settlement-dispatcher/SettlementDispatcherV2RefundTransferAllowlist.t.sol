@@ -45,6 +45,7 @@ contract SettlementDispatcherV2RefundTransferAllowlistTest is Test, Constants {
         dispatcher = _deploy(BinSponsor.Rain);
 
         roleRegistry.grantRole(dispatcher.SETTLEMENT_DISPATCHER_TIMELOCK_ROLE(), settingsTimelock);
+        dispatcher.setUseSettlementDispatcherTimelock(true);
         roleRegistry.grantRole(ADMIN_TIMELOCK_ROLE, adminTimelock);
         roleRegistry.grantRole(BRIDGER_ROLE, bridger);
         vm.stopPrank();
@@ -200,7 +201,7 @@ contract SettlementDispatcherV2RefundTransferAllowlistTest is Test, Constants {
         assertEq(usdc.balanceOf(address(dispatcher)), 900e6);
     }
 
-    /// @dev The allowlist applies on every bin sponsor; on CardOrder the admin timelock manages it.
+    /// @dev The allowlist applies on every bin sponsor; where useSettlementDispatcherTimelock is false, the admin timelock manages it.
     function test_transferFundsToRefundWallet_onCardOrder_requiresAllowlist() public {
         vm.prank(owner);
         SettlementDispatcherV2 cardOrder = _deploy(BinSponsor.CardOrder);
