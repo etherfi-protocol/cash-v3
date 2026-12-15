@@ -38,6 +38,15 @@ import { SettlementGateConfig } from "../settlement-gate/SettlementGateConfig.so
  *
  * Usage (no broadcast; writes ./output/SettlementGateRolloutOP3CP-10-*.json and simulates them):
  *   ENV=mainnet forge script scripts/gnosis-txs/SettlementGateRolloutOP3CP.s.sol --rpc-url $OPTIMISM_RPC -vvv
+ *
+ * Re-checking bundle 2 after bundle 1 has executed on chain:
+ *   A rerun against the live chain refuses ("step 1 already scheduled"), by design. Instead,
+ *   copy the day-0 JSON files out of ./output (the rerun overwrites them), then rerun on a fork
+ *   pinned to a block before the bundle 1 transaction, with the same inputs:
+ *     ENV=mainnet forge script scripts/gnosis-txs/SettlementGateRolloutOP3CP.s.sol \
+ *       --fork-url $OPTIMISM_RPC --fork-block-number <a block before the bundle 1 tx> -vvv
+ *   The outputs are deterministic, so the regenerated step2-execute JSON must match the day-0
+ *   copy byte for byte (e.g. `cmp`). Sign bundle 2 only if it does.
  */
 contract SettlementGateRolloutOP3CP is SettlementGateConfig {
     /// @notice Paths of the bundles written by the last `run()`

@@ -41,6 +41,17 @@ import { SettlementGateConfig } from "../settlement-gate/SettlementGateConfig.so
  * Usage (no broadcast; writes ./output/SettlementCutoverOP3CP-10-*.json):
  *   ENV=mainnet SETTLEMENT_TIMELOCK_CANCELLER=<address> [CREDIT_COOP_SPIGOT=<address>] \
  *     forge script scripts/gnosis-txs/SettlementCutoverOP3CP.s.sol --rpc-url $OPTIMISM_RPC -vvv
+ *
+ * Re-checking the execute bundle after the schedule bundle has executed on chain:
+ *   A rerun against the live chain refuses ("cutover operation already scheduled or done"), by
+ *   design. Instead, copy the day-0 JSON files out of ./output (the rerun overwrites them), then
+ *   rerun on a fork pinned to a block before the schedule transaction, with the same inputs:
+ *     ENV=mainnet SETTLEMENT_TIMELOCK_CANCELLER=<address> [CREDIT_COOP_SPIGOT=<address>] \
+ *       forge script scripts/gnosis-txs/SettlementCutoverOP3CP.s.sol \
+ *       --fork-url $OPTIMISM_RPC --fork-block-number <a block before the schedule tx> -vvv
+ *   The outputs are deterministic, so the printed operation id must equal the day-0 id, and the
+ *   regenerated step2-execute JSON and operation JSON must match the day-0 copies byte for byte
+ *   (e.g. `cmp`). Sign the execute bundle only if they do.
  */
 contract SettlementCutoverOP3CP is SettlementGateConfig {
     /// @dev Specific to the cutover so its operation id is unique; a cancelled id can be scheduled again
