@@ -382,6 +382,7 @@ contract SafeTestSetup is Utils {
         );
 
         roleRegistry.grantRole(settlementDispatcherRain.SETTLEMENT_DISPATCHER_BRIDGER_ROLE(), owner);
+        settlementDispatcherRain.setUseSettlementDispatcherTimelock(true);
 
         address settlementDispatcherReapImpl = address(new SettlementDispatcherV2(BinSponsor.Reap, address(dataProvider)));
         settlementDispatcherReap = SettlementDispatcherV2(
@@ -393,6 +394,7 @@ contract SafeTestSetup is Utils {
 
         roleRegistry.grantRole(settlementDispatcherReap.SETTLEMENT_DISPATCHER_BRIDGER_ROLE(), owner);
         roleRegistry.grantRole(settlementDispatcherReap.SETTLEMENT_DISPATCHER_TIMELOCK_ROLE(), owner);
+        settlementDispatcherReap.setUseSettlementDispatcherTimelock(true);
     }
 
     function _setupDebtManager() internal {

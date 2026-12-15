@@ -54,8 +54,9 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     bytes32 public constant SETTLEMENT_DISPATCHER_BRIDGER_ROLE = keccak256("SETTLEMENT_DISPATCHER_BRIDGER_ROLE");
 
     /**
-     * @notice Role identifier for the timelock that controls withdrawals, settlement routing and the refund transfer allowlist on Rain and Reap dispatchers
-     * @dev Required instead of ADMIN_TIMELOCK_ROLE by functions guarded with onlySettingsTimelock when binSponsor is Rain or Reap
+     * @notice Role identifier for the timelock that controls withdrawals, settlement routing and the refund transfer allowlist
+     *         on dispatchers where useSettlementDispatcherTimelock is true
+     * @dev Required instead of ADMIN_TIMELOCK_ROLE by functions guarded with onlySettingsTimelock when useSettlementDispatcherTimelock is true
      */
     bytes32 public constant SETTLEMENT_DISPATCHER_TIMELOCK_ROLE = keccak256("SETTLEMENT_DISPATCHER_TIMELOCK_ROLE");
 
@@ -74,12 +75,6 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
      * @dev Amounts must be multiples of this value to avoid dust being locked
      */
     uint256 public constant DUST_THRESHOLD = 1e12;
-
-    /// @dev Bin sponsor ID of Reap, matching scripts/utils/BinSponsor.sol
-    uint8 private constant BIN_SPONSOR_REAP = 0;
-
-    /// @dev Bin sponsor ID of Rain, matching scripts/utils/BinSponsor.sol
-    uint8 private constant BIN_SPONSOR_RAIN = 1;
 
     /**
      * @notice Bin Sponsor for the settlement dispatcher
@@ -124,6 +119,8 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
         uint32 cctpMinFinalityThreshold;
         /// @notice Tokens that transferFundsToRefundWallet may move; every other token reverts
         mapping(address token => bool allowed) refundTransferAllowed;
+        /// @notice True if onlySettingsTimelock functions require SETTLEMENT_DISPATCHER_TIMELOCK_ROLE instead of ADMIN_TIMELOCK_ROLE
+        bool useSettlementDispatcherTimelock;
     }
 
     /**
@@ -206,6 +203,12 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
      * @param allowed True if transferFundsToRefundWallet may move the token
      */
     event RefundTransferAllowedSet(address indexed token, bool allowed);
+
+    /**
+     * @notice Emitted when the upgrade timelock switches onlySettingsTimelock functions between the two timelocks
+     * @param enabled True if those functions now require SETTLEMENT_DISPATCHER_TIMELOCK_ROLE, false if ADMIN_TIMELOCK_ROLE
+     */
+    event UseSettlementDispatcherTimelockSet(bool enabled);
 
     /**
      * @notice Emitted when Frax config is set
@@ -367,7 +370,7 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     error CCTPConfigNotSet();
 
     /**
-     * @dev Restricts access to SETTLEMENT_DISPATCHER_TIMELOCK_ROLE when binSponsor is Rain or Reap,
+     * @dev Restricts access to SETTLEMENT_DISPATCHER_TIMELOCK_ROLE when useSettlementDispatcherTimelock is true,
      *      otherwise to the registry's ADMIN_TIMELOCK_ROLE
      */
     modifier onlySettingsTimelock() {
@@ -413,28 +416,41 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Returns the role required by functions guarded with onlySettingsTimelock on this dispatcher
-     * @return SETTLEMENT_DISPATCHER_TIMELOCK_ROLE when binSponsor is Rain or Reap, otherwise the registry's ADMIN_TIMELOCK_ROLE
+     * @return SETTLEMENT_DISPATCHER_TIMELOCK_ROLE when useSettlementDispatcherTimelock is true, otherwise the registry's ADMIN_TIMELOCK_ROLE
      */
     function settingsTimelockRole() public view returns (bytes32) {
-        if (_requiresSettlementDispatcherTimelock()) return SETTLEMENT_DISPATCHER_TIMELOCK_ROLE;
+        if (useSettlementDispatcherTimelock()) return SETTLEMENT_DISPATCHER_TIMELOCK_ROLE;
         return roleRegistry().ADMIN_TIMELOCK_ROLE();
     }
 
     /**
-     * @dev Returns true when the bin sponsor's settlement config must be changed through SETTLEMENT_DISPATCHER_TIMELOCK_ROLE
+     * @notice Returns whether onlySettingsTimelock functions require SETTLEMENT_DISPATCHER_TIMELOCK_ROLE
+     * @return True if they require SETTLEMENT_DISPATCHER_TIMELOCK_ROLE, false if they require ADMIN_TIMELOCK_ROLE (the default)
      */
-    function _requiresSettlementDispatcherTimelock() internal view returns (bool) {
-        // Classify every new bin sponsor ID here: an unlisted ID (PIX, CardOrder, Corporate or any later one) falls back to the weaker ADMIN_TIMELOCK_ROLE
-        return binSponsor == BIN_SPONSOR_RAIN || binSponsor == BIN_SPONSOR_REAP;
+    function useSettlementDispatcherTimelock() public view returns (bool) {
+        return _getSettlementDispatcherV2Storage().useSettlementDispatcherTimelock;
+    }
+
+    /**
+     * @notice Switches onlySettingsTimelock functions between SETTLEMENT_DISPATCHER_TIMELOCK_ROLE and ADMIN_TIMELOCK_ROLE
+     * @dev Only callable by the upgrade timelock (the role registry owner), so neither settings timelock can change which one applies.
+     *      The upgrade timelock can set it in the same call as the upgrade through upgradeToAndCall.
+     * @param enabled True to require SETTLEMENT_DISPATCHER_TIMELOCK_ROLE, false to require ADMIN_TIMELOCK_ROLE
+     * @custom:throws OnlyUpgrader If msg.sender is not the role registry owner
+     */
+    function setUseSettlementDispatcherTimelock(bool enabled) external {
+        roleRegistry().onlyUpgrader(msg.sender);
+        _getSettlementDispatcherV2Storage().useSettlementDispatcherTimelock = enabled;
+        emit UseSettlementDispatcherTimelockSet(enabled);
     }
 
     /**
      * @dev Reverts unless msg.sender holds the role returned by settingsTimelockRole
-     * @custom:throws Unauthorized If binSponsor is Rain or Reap and msg.sender lacks SETTLEMENT_DISPATCHER_TIMELOCK_ROLE
-     * @custom:throws OnlyAdminTimelock If binSponsor is any other ID (PIX, CardOrder, Corporate) and msg.sender lacks ADMIN_TIMELOCK_ROLE
+     * @custom:throws Unauthorized If useSettlementDispatcherTimelock is true and msg.sender lacks SETTLEMENT_DISPATCHER_TIMELOCK_ROLE
+     * @custom:throws OnlyAdminTimelock If useSettlementDispatcherTimelock is false and msg.sender lacks ADMIN_TIMELOCK_ROLE
      */
     function _checkSettingsTimelock() internal view {
-        if (_requiresSettlementDispatcherTimelock()) {
+        if (useSettlementDispatcherTimelock()) {
             if (!roleRegistry().hasRole(SETTLEMENT_DISPATCHER_TIMELOCK_ROLE, msg.sender)) revert Unauthorized();
         } else {
             roleRegistry().onlyAdminTimelock(msg.sender);
