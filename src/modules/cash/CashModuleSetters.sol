@@ -90,7 +90,8 @@ contract CashModuleSetters is CashModuleStorageContract {
 
     /**
      * @notice Marks a safe as using the Aave gateway engine
-     * @dev Only callable by the DebtManager, as the last step of migrateToLendGateway. Idempotent and one-way:
+     * @dev Only callable by the DebtManager, as the last step of migrateToLendGateway or
+     *      migrateToLendGatewayWithoutSupply. Idempotent and one-way:
      *      nothing ever clears the flag.
      * @param safe Address of the EtherFi Safe
      * @custom:throws OnlyDebtManager if called by any address other than the DebtManager
@@ -98,6 +99,21 @@ contract CashModuleSetters is CashModuleStorageContract {
     function markUsesLendGateway(address safe) external {
         if (msg.sender != address(_getDebtManager())) revert OnlyDebtManager();
         _getCashModuleStorage().safeCashConfig[safe].usesLendGateway = true;
+    }
+
+    /**
+     * @notice Opts a safe out of lend, with no delay
+     * @dev Only callable by the DebtManager, from migrateToLendGatewayWithoutSupply, which has already cleared
+     *      the safe's legacy debt. Called while the safe is still on the legacy engine, so there is nothing on
+     *      Aave to unwind: it sets the flag, clears any pending request and forces Debit mode, like a processed
+     *      opt-out. No-op if the safe already opted out. The owner can opt back in with toggleLend.
+     * @param safe Address of the EtherFi Safe
+     * @custom:throws OnlyDebtManager if called by any address other than the DebtManager
+     */
+    function markLendOptedOut(address safe) external {
+        if (msg.sender != address(_getDebtManager())) revert OnlyDebtManager();
+        CashModuleStorage storage $ = _getCashModuleStorage();
+        if (!$.safeCashConfig[safe].lendOptedOut) CashLendLib.executeLendOptOut($, safe);
     }
 
     /**
