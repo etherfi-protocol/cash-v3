@@ -59,14 +59,12 @@ contract SettlementGateRolloutHarness is SettlementGateRolloutOP3CP {
 
 contract SettlementCutoverHarness is SettlementCutoverOP3CP {
     string internal dir_;
-    string internal tokenSet_;
     address internal pinnedSpigot_;
     address internal spigot_;
     address internal canceller_;
 
-    constructor(string memory dir__, string memory tokenSet__, address pinnedSpigot__, address spigot__, address canceller__) {
+    constructor(string memory dir__, address pinnedSpigot__, address spigot__, address canceller__) {
         dir_ = dir__;
-        tokenSet_ = tokenSet__;
         pinnedSpigot_ = pinnedSpigot__;
         spigot_ = spigot__;
         canceller_ = canceller__;
@@ -78,10 +76,6 @@ contract SettlementCutoverHarness is SettlementCutoverOP3CP {
 
     function _env() internal pure override returns (string memory) {
         return "mainnet";
-    }
-
-    function _tokenSetInput() internal view override returns (string memory) {
-        return tokenSet_;
     }
 
     function _pinnedSpigot() internal view override returns (address) {
@@ -105,7 +99,7 @@ contract SettlementCutoverHarness is SettlementCutoverOP3CP {
  * @notice Runs the whole settlement gate rollout on an Optimism fork, the way it will run in
  *         production: deploy the SettlementTimelock (PR 383's script) and the four dispatcher
  *         impls, steps 1 to 3 through the Safe bundles, the step 4 end state, then the step 5
- *         Credit Coop cutover in both token-set variants, an early execute and a cancel.
+ *         Credit Coop cutover (USDC and USDT), an early execute and a cancel.
  *         Expected values are written out here, independently of the scripts' own constants.
  * @dev Needs an Optimism archive RPC: OPTIMISM_RPC, falling back to the public endpoint when it
  *      is unset or empty. Nothing is broadcast.
@@ -227,11 +221,15 @@ contract SettlementGateRolloutForkTest is Test {
         vm.expectRevert(RoleRegistry.OnlyUpgrader.selector);
         SettlementDispatcherV2(payable(RAIN)).setUseSettlementDispatcherTimelock(false);
 
-        // Refund top-ups keep working through the upgrade
+        // Refund top-ups keep working through the upgrade; USDT0 was never seeded
         deal(USDC, RAIN, 1000e6);
+        deal(USDT0, RAIN, 1000e6);
         uint256 before = IERC20(USDC).balanceOf(RAIN_REAP_REFUND_WALLET);
-        vm.prank(BRIDGER);
+        vm.startPrank(BRIDGER);
         SettlementDispatcherV2(payable(RAIN)).transferFundsToRefundWallet(USDC, 100e6);
+        vm.expectRevert(SettlementDispatcherV2.RefundTransferNotAllowed.selector);
+        SettlementDispatcherV2(payable(RAIN)).transferFundsToRefundWallet(USDT0, 100e6);
+        vm.stopPrank();
         assertEq(IERC20(USDC).balanceOf(RAIN_REAP_REFUND_WALLET), before + 100e6);
     }
 
@@ -281,10 +279,10 @@ contract SettlementGateRolloutForkTest is Test {
 
     // ── Step 5 ───────────────────────────────────────────────────────────────────
 
-    function test_fork_cutover_removeAllThree_endState() public {
-        _rollout("cutover-all-rollout");
+    function test_fork_cutover_removeUsdcAndUsdt_endState() public {
+        _rollout("cutover-rollout");
         _fundRainAndReap();
-        _cutover("cutover-all", "USDC_USDT_USDT0").run();
+        _cutover("cutover").run();
 
         address[2] memory gated = [RAIN, REAP];
         for (uint256 i = 0; i < 2; i++) {
@@ -296,11 +294,12 @@ contract SettlementGateRolloutForkTest is Test {
             assertTrue(sd.isRefundTransferAllowed(ZCHF));
             assertEq(sd.getSettlementRecipient(USDC), spigot);
             assertEq(sd.getSettlementRecipient(USDT), spigot);
-            assertEq(sd.getSettlementRecipient(USDT0), spigot);
+            // USDT0 is not part of the cutover: its recipient stays where it was
+            assertEq(sd.getSettlementRecipient(USDT0), RAIN_REAP_RECIPIENT);
         }
         _assertPixAndCardOrderUntouched();
 
-        // The bridger can no longer top up the refund wallet from Rain, and settles to the Spigot
+        // The bridger can no longer top up the refund wallet with USDC or USDT, and settles them to the Spigot
         vm.startPrank(BRIDGER);
         vm.expectRevert(SettlementDispatcherV2.RefundTransferNotAllowed.selector);
         SettlementDispatcherV2(payable(RAIN)).transferFundsToRefundWallet(USDC, 1e6);
@@ -311,41 +310,19 @@ contract SettlementGateRolloutForkTest is Test {
         vm.stopPrank();
         assertEq(IERC20(USDC).balanceOf(spigot), 1000e6);
         assertEq(IERC20(USDT).balanceOf(spigot), 1000e6);
-    }
 
-    function test_fork_cutover_keepUsdt_endState() public {
-        _rollout("cutover-keep-usdt-rollout");
-        _fundRainAndReap();
-        _cutover("cutover-keep-usdt", "USDC_USDT0").run();
-
-        address[2] memory gated = [RAIN, REAP];
-        for (uint256 i = 0; i < 2; i++) {
-            SettlementDispatcherV2 sd = SettlementDispatcherV2(payable(gated[i]));
-            assertFalse(sd.isRefundTransferAllowed(USDC));
-            assertTrue(sd.isRefundTransferAllowed(USDT));
-            assertFalse(sd.isRefundTransferAllowed(USDT0));
-            assertTrue(sd.isRefundTransferAllowed(EURC));
-            assertTrue(sd.isRefundTransferAllowed(ZCHF));
-            assertEq(sd.getSettlementRecipient(USDC), spigot);
-            assertEq(sd.getSettlementRecipient(USDT), RAIN_REAP_RECIPIENT);
-            assertEq(sd.getSettlementRecipient(USDT0), spigot);
-        }
-        _assertPixAndCardOrderUntouched();
-
-        // USDT still tops up the refund wallet and settles to today's recipient
-        uint256 before = IERC20(USDT).balanceOf(RAIN_REAP_REFUND_WALLET);
-        vm.startPrank(BRIDGER);
-        SettlementDispatcherV2(payable(RAIN)).transferFundsToRefundWallet(USDT, 100e6);
-        vm.expectRevert(SettlementDispatcherV2.RefundTransferNotAllowed.selector);
-        SettlementDispatcherV2(payable(RAIN)).transferFundsToRefundWallet(USDC, 1e6);
-        vm.stopPrank();
-        assertEq(IERC20(USDT).balanceOf(RAIN_REAP_REFUND_WALLET), before + 100e6);
+        // EURC still tops up the refund wallet from Rain
+        deal(EURC, RAIN, 1000e6);
+        uint256 before = IERC20(EURC).balanceOf(RAIN_REAP_REFUND_WALLET);
+        vm.prank(BRIDGER);
+        SettlementDispatcherV2(payable(RAIN)).transferFundsToRefundWallet(EURC, 100e6);
+        assertEq(IERC20(EURC).balanceOf(RAIN_REAP_REFUND_WALLET), before + 100e6);
     }
 
     /// @dev The written bundles and operation file: early execute reverts, Credit Coop cancels with the printed id
     function test_fork_cutover_earlyExecuteReverts_andCancelWorks() public {
         _rollout("cutover-cancel-rollout");
-        SettlementCutoverHarness h = _cutover("cutover-cancel", "USDC_USDT_USDT0");
+        SettlementCutoverHarness h = _cutover("cutover-cancel");
         uint256 snapshot = vm.snapshotState();
         h.run();
         bytes32 id = h.operationId();
@@ -396,20 +373,16 @@ contract SettlementGateRolloutForkTest is Test {
     function test_fork_cutover_reverts_withMissingInputs() public {
         _rollout("cutover-inputs-rollout");
 
-        SettlementCutoverHarness h = new SettlementCutoverHarness(_dir("cutover-inputs"), "USDC_USDT_USDT0", spigot, address(0), address(0));
+        SettlementCutoverHarness h = new SettlementCutoverHarness(_dir("cutover-inputs"), spigot, address(0), address(0));
         vm.expectRevert(bytes("SETTLEMENT_TIMELOCK_CANCELLER is unset or zero"));
         h.run();
 
-        h = new SettlementCutoverHarness(_dir("cutover-inputs"), "", spigot, spigot, creditCoop);
-        vm.expectRevert(bytes("CUTOVER_TOKEN_SET must be USDC_USDT_USDT0 or USDC_USDT0"));
-        h.run();
-
         address noCode = makeAddr("notTheCanceller");
-        h = new SettlementCutoverHarness(_dir("cutover-inputs"), "USDC_USDT_USDT0", noCode, noCode, creditCoop);
+        h = new SettlementCutoverHarness(_dir("cutover-inputs"), noCode, noCode, creditCoop);
         vm.expectRevert(bytes("CREDIT_COOP_SPIGOT has no code on this chain"));
         h.run();
 
-        h = new SettlementCutoverHarness(_dir("cutover-inputs"), "USDC_USDT_USDT0", spigot, spigot, makeAddr("notTheCanceller"));
+        h = new SettlementCutoverHarness(_dir("cutover-inputs"), spigot, spigot, makeAddr("notTheCanceller"));
         vm.expectRevert(bytes("canceller lacks CANCELLER_ROLE on the SettlementTimelock"));
         h.run();
     }
@@ -418,12 +391,12 @@ contract SettlementGateRolloutForkTest is Test {
         _rollout("cutover-unpinned-rollout");
 
         // The shipped config: no Spigot pinned yet
-        SettlementCutoverHarness h = new SettlementCutoverHarness(_dir("cutover-unpinned"), "USDC_USDT_USDT0", address(0), address(0), creditCoop);
+        SettlementCutoverHarness h = new SettlementCutoverHarness(_dir("cutover-unpinned"), address(0), address(0), creditCoop);
         vm.expectRevert(bytes("CREDIT_COOP_SPIGOT is not pinned in SettlementGateConfig"));
         h.run();
 
         // An env value cannot stand in for the pinned Spigot
-        h = new SettlementCutoverHarness(_dir("cutover-unpinned"), "USDC_USDT_USDT0", address(0), spigot, creditCoop);
+        h = new SettlementCutoverHarness(_dir("cutover-unpinned"), address(0), spigot, creditCoop);
         vm.expectRevert(bytes("CREDIT_COOP_SPIGOT is not pinned in SettlementGateConfig"));
         h.run();
     }
@@ -433,7 +406,7 @@ contract SettlementGateRolloutForkTest is Test {
 
         address otherSpigot = makeAddr("otherSpigot");
         vm.etch(otherSpigot, hex"00");
-        SettlementCutoverHarness h = new SettlementCutoverHarness(_dir("cutover-mismatch"), "USDC_USDT_USDT0", spigot, otherSpigot, creditCoop);
+        SettlementCutoverHarness h = new SettlementCutoverHarness(_dir("cutover-mismatch"), spigot, otherSpigot, creditCoop);
         vm.expectRevert(bytes("CREDIT_COOP_SPIGOT env differs from the pinned Spigot"));
         h.run();
     }
@@ -441,13 +414,13 @@ contract SettlementGateRolloutForkTest is Test {
     function test_fork_cutover_usesPinnedSpigot_withoutEnvSpigot() public {
         _rollout("cutover-no-env-rollout");
 
-        new SettlementCutoverHarness(_dir("cutover-no-env"), "USDC_USDT_USDT0", spigot, address(0), creditCoop).run();
+        new SettlementCutoverHarness(_dir("cutover-no-env"), spigot, address(0), creditCoop).run();
         assertEq(SettlementDispatcherV2(payable(RAIN)).getSettlementRecipient(USDC), spigot);
         assertEq(SettlementDispatcherV2(payable(REAP)).getSettlementRecipient(USDC), spigot);
     }
 
     function test_fork_cutover_reverts_beforeRollout() public {
-        SettlementCutoverHarness h = _cutover("cutover-early", "USDC_USDT_USDT0");
+        SettlementCutoverHarness h = _cutover("cutover-early");
         vm.expectRevert(bytes("step 4: proxy impl is not the pinned impl"));
         h.run();
     }
@@ -459,8 +432,8 @@ contract SettlementGateRolloutForkTest is Test {
         h.run();
     }
 
-    function _cutover(string memory name, string memory tokenSet) internal returns (SettlementCutoverHarness) {
-        return new SettlementCutoverHarness(_dir(name), tokenSet, spigot, spigot, creditCoop);
+    function _cutover(string memory name) internal returns (SettlementCutoverHarness) {
+        return new SettlementCutoverHarness(_dir(name), spigot, spigot, creditCoop);
     }
 
     function _dir(string memory name) internal pure returns (string memory) {
@@ -482,11 +455,12 @@ contract SettlementGateRolloutForkTest is Test {
 
     function _assertStep4State() internal view {
         address[4] memory ds = [REAP, RAIN, PIX, PCO];
-        address[5] memory tokens = [USDC, USDT, USDT0, EURC, ZCHF];
+        address[4] memory tokens = [USDC, USDT, EURC, ZCHF];
         for (uint256 d = 0; d < 4; d++) {
-            for (uint256 i = 0; i < 5; i++) {
+            for (uint256 i = 0; i < 4; i++) {
                 assertTrue(SettlementDispatcherV2(payable(ds[d])).isRefundTransferAllowed(tokens[i]), "refund token allowed");
             }
+            assertFalse(SettlementDispatcherV2(payable(ds[d])).isRefundTransferAllowed(USDT0), "USDT0 never allowed");
         }
         assertTrue(SettlementDispatcherV2(payable(RAIN)).useSettlementDispatcherTimelock(), "Rain flag");
         assertTrue(SettlementDispatcherV2(payable(REAP)).useSettlementDispatcherTimelock(), "Reap flag");
@@ -499,11 +473,13 @@ contract SettlementGateRolloutForkTest is Test {
     }
 
     function _assertPixAndCardOrderUntouched() internal view {
-        address[5] memory tokens = [USDC, USDT, USDT0, EURC, ZCHF];
-        for (uint256 i = 0; i < 5; i++) {
+        address[4] memory tokens = [USDC, USDT, EURC, ZCHF];
+        for (uint256 i = 0; i < 4; i++) {
             assertTrue(SettlementDispatcherV2(payable(PIX)).isRefundTransferAllowed(tokens[i]), "PIX allowlist");
             assertTrue(SettlementDispatcherV2(payable(PCO)).isRefundTransferAllowed(tokens[i]), "CardOrder allowlist");
         }
+        assertFalse(SettlementDispatcherV2(payable(PIX)).isRefundTransferAllowed(USDT0), "PIX USDT0");
+        assertFalse(SettlementDispatcherV2(payable(PCO)).isRefundTransferAllowed(USDT0), "CardOrder USDT0");
         assertEq(SettlementDispatcherV2(payable(PIX)).getSettlementRecipient(USDT), PIX_USDT_RECIPIENT);
         assertFalse(SettlementDispatcherV2(payable(PIX)).useSettlementDispatcherTimelock());
         assertFalse(SettlementDispatcherV2(payable(PCO)).useSettlementDispatcherTimelock());

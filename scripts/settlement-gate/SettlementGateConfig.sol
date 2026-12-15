@@ -31,8 +31,9 @@ interface ISafeExec {
  *         four settlement dispatchers (Reap, Rain, PIX, CardOrder):
  *
  *           Step 1, 48h upgrade timelock: upgrade the four dispatchers, flag still false.
- *           Step 2, 8h operating timelock: allow USDC, USDT, USDT0, EURC and ZCHF for refund
- *                   transfers on all four, so refunds keep working with no gap.
+ *           Step 2, 8h operating timelock: allow USDC, USDT, EURC and ZCHF for refund
+ *                   transfers on all four, so refunds keep working with no gap. USDT0 is
+ *                   never allowed on any dispatcher.
  *           Step 3, 48h upgrade timelock: grant SETTLEMENT_DISPATCHER_TIMELOCK_ROLE to the
  *                   SettlementTimelock and set useSettlementDispatcherTimelock on Rain and Reap.
  *           Step 4: assert the end state (`_assertStep4`).
@@ -126,14 +127,14 @@ abstract contract SettlementGateConfig is EtherFiDeployerHelper, GnosisHelpers {
         return [BinSponsor.Reap, BinSponsor.Rain, BinSponsor.PIX, BinSponsor.CardOrder];
     }
 
-    /// @dev The tokens step 2 allows for refund transfers on all four dispatchers
+    /// @dev The tokens step 2 allows for refund transfers on all four dispatchers. USDT0 is left
+    ///      out on purpose: it is never allowed on any dispatcher.
     function _seedTokens() internal pure returns (address[] memory tokens) {
-        tokens = new address[](5);
+        tokens = new address[](4);
         tokens[0] = USDC;
         tokens[1] = USDT;
-        tokens[2] = USDT0;
-        tokens[3] = EURC;
-        tokens[4] = ZCHF;
+        tokens[2] = EURC;
+        tokens[3] = ZCHF;
     }
 
     // ── Batches ──────────────────────────────────────────────────────────────────
@@ -151,7 +152,7 @@ abstract contract SettlementGateConfig is EtherFiDeployerHelper, GnosisHelpers {
         }
     }
 
-    /// @dev Step 2 on the operating timelock: allow the five refund tokens on all four dispatchers
+    /// @dev Step 2 on the operating timelock: allow the four refund tokens on all four dispatchers
     function _step2SeedBatch() internal pure returns (address[] memory targets, uint256[] memory values, bytes[] memory payloads) {
         address[] memory tokens = _seedTokens();
         bool[] memory allowed = new bool[](tokens.length);
@@ -279,7 +280,7 @@ abstract contract SettlementGateConfig is EtherFiDeployerHelper, GnosisHelpers {
     }
 
     /**
-     * @dev Step 4: the five tokens are allowed on all four dispatchers, the flag is true on Rain
+     * @dev Step 4: the four seed tokens are allowed and USDT0 is not, on all four dispatchers, the flag is true on Rain
      *      and Reap and false on PIX and CardOrder, the SettlementTimelock is the only holder of
      *      SETTLEMENT_DISPATCHER_TIMELOCK_ROLE, every proxy runs its pinned impl with the prod
      *      RoleRegistry, and the RoleRegistry owner is still the upgrade timelock.
@@ -297,6 +298,7 @@ abstract contract SettlementGateConfig is EtherFiDeployerHelper, GnosisHelpers {
             for (uint256 i = 0; i < tokens.length; i++) {
                 require(sd.isRefundTransferAllowed(tokens[i]), "step 4: refund token not allowed");
             }
+            require(!sd.isRefundTransferAllowed(USDT0), "step 4: USDT0 must never be allowed");
         }
         require(SettlementDispatcherV2(payable(RAIN_PROXY)).useSettlementDispatcherTimelock(), "step 4: Rain flag is not true");
         require(SettlementDispatcherV2(payable(REAP_PROXY)).useSettlementDispatcherTimelock(), "step 4: Reap flag is not true");

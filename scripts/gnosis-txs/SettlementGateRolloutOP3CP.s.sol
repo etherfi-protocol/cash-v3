@@ -18,7 +18,7 @@ import { SettlementGateConfig } from "../settlement-gate/SettlementGateConfig.so
  *
  *           Bundle 1 (day 0), three Safe calls:
  *             UPGRADE_TIMELOCK.scheduleBatch(step 1)     upgrade Reap, Rain, PIX, CardOrder (flag stays false)
- *             OPERATING_TIMELOCK.scheduleBatch(step 2)   allow USDC, USDT, USDT0, EURC, ZCHF on all four
+ *             OPERATING_TIMELOCK.scheduleBatch(step 2)   allow USDC, USDT, EURC, ZCHF on all four (never USDT0)
  *             UPGRADE_TIMELOCK.scheduleBatch(step 3)     grant SETTLEMENT_DISPATCHER_TIMELOCK_ROLE to the
  *                                                        SettlementTimelock, flag on for Rain and Reap
  *
@@ -155,7 +155,7 @@ contract SettlementGateRolloutOP3CP is SettlementGateConfig {
             }
         }
         console.log("  [OK] four dispatchers on the pinned impls, bin sponsors and settlement recipients unchanged");
-        console.log("  [OK] USDC, USDT, USDT0, EURC, ZCHF allowed for refund transfers on all four");
+        console.log("  [OK] USDC, USDT, EURC, ZCHF allowed for refund transfers on all four; USDT0 not allowed");
         console.log("  [OK] flag true on Rain and Reap, false on PIX and CardOrder");
         console.log("  [OK] SETTLEMENT_DISPATCHER_TIMELOCK_ROLE held only by the SettlementTimelock:", SETTLEMENT_TIMELOCK);
         console.log("  [OK] RoleRegistry owner unchanged:", RoleRegistry(ROLE_REGISTRY).owner());

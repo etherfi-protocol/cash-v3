@@ -15,11 +15,12 @@ import { SettlementGateConfig } from "../settlement-gate/SettlementGateConfig.so
  * @notice Step 5 of the settlement gate rollout, the Credit Coop cutover: one SettlementTimelock
  *         operation that, on Rain and Reap,
  *
- *           1. removes the cutover tokens from the refund transfer allowlist, and
- *           2. sets the settlement recipient of the same tokens to the Credit Coop Spigot.
+ *           1. removes USDC and USDT from the refund transfer allowlist, and
+ *           2. sets the settlement recipient of USDC and USDT to the Credit Coop Spigot.
  *
- *         EURC and ZCHF stay allowed, PIX and CardOrder are not touched. The Credit Coop guarantee
- *         starts when this operation executes, 48h after it is scheduled.
+ *         EURC and ZCHF stay allowed. USDT0 was never allowed (step 2 does not seed it) and its
+ *         settlement recipient is not touched. PIX and CardOrder are not touched. The Credit Coop
+ *         guarantee starts when this operation executes, 48h after it is scheduled.
  *
  *         Writes two Safe bundles (Safe -> SETTLEMENT_TIMELOCK.scheduleBatch, then executeBatch
  *         after 48h) and an operation file, prints the operation id that Credit Coop needs to
@@ -31,27 +32,22 @@ import { SettlementGateConfig } from "../settlement-gate/SettlementGateConfig.so
  *         reviewed commit. The script refuses to run while the pinned address is zero.
  *
  * Env:
- *   CUTOVER_TOKEN_SET              required: USDC_USDT_USDT0 (remove all three) or USDC_USDT0 (keep USDT)
  *   SETTLEMENT_TIMELOCK_CANCELLER  required: Credit Coop's canceller; must hold only the canceller role
  *   CREDIT_COOP_SPIGOT             optional: the Spigot address Credit Coop gave you; the script
  *                                  refuses to run if it differs from the pinned Spigot
  *
  * Prerequisite: steps 1 to 4 have executed (SettlementGateRolloutOP3CP.s.sol).
  *
- * Usage (no broadcast; writes ./output/SettlementCutoverOP3CP-10-<token set>-*.json):
- *   ENV=mainnet CUTOVER_TOKEN_SET=USDC_USDT_USDT0 SETTLEMENT_TIMELOCK_CANCELLER=<address> [CREDIT_COOP_SPIGOT=<address>] \
+ * Usage (no broadcast; writes ./output/SettlementCutoverOP3CP-10-*.json):
+ *   ENV=mainnet SETTLEMENT_TIMELOCK_CANCELLER=<address> [CREDIT_COOP_SPIGOT=<address>] \
  *     forge script scripts/gnosis-txs/SettlementCutoverOP3CP.s.sol --rpc-url $OPTIMISM_RPC -vvv
  */
 contract SettlementCutoverOP3CP is SettlementGateConfig {
     /// @dev Specific to the cutover so its operation id is unique; a cancelled id can be scheduled again
     bytes32 internal constant CUTOVER_SALT = keccak256("SettlementGate.Optimism.Step5.CreditCoopCutover.v1");
 
-    string internal constant TOKEN_SET_ALL = "USDC_USDT_USDT0";
-    string internal constant TOKEN_SET_KEEP_USDT = "USDC_USDT0";
-
     address internal spigot;
     address internal canceller;
-    string internal tokenSet;
     address[] internal cutoverTokens;
     address[] internal targets;
     bytes[] internal payloads;
@@ -80,11 +76,6 @@ contract SettlementCutoverOP3CP is SettlementGateConfig {
         return getEnv();
     }
 
-    /// @dev CUTOVER_TOKEN_SET. Virtual for script tests.
-    function _tokenSetInput() internal view virtual returns (string memory) {
-        return vm.envOr("CUTOVER_TOKEN_SET", string(""));
-    }
-
     /// @dev The pinned Spigot. Virtual for script tests.
     function _pinnedSpigot() internal view virtual returns (address) {
         return CREDIT_COOP_SPIGOT;
@@ -101,15 +92,9 @@ contract SettlementCutoverOP3CP is SettlementGateConfig {
     }
 
     function _loadInputs() internal {
-        tokenSet = _tokenSetInput();
         delete cutoverTokens;
         cutoverTokens.push(USDC);
-        if (isEqualString(tokenSet, TOKEN_SET_ALL)) {
-            cutoverTokens.push(USDT);
-        } else {
-            require(isEqualString(tokenSet, TOKEN_SET_KEEP_USDT), "CUTOVER_TOKEN_SET must be USDC_USDT_USDT0 or USDC_USDT0");
-        }
-        cutoverTokens.push(USDT0);
+        cutoverTokens.push(USDT);
 
         spigot = _pinnedSpigot();
         require(spigot != address(0), "CREDIT_COOP_SPIGOT is not pinned in SettlementGateConfig");
@@ -183,7 +168,7 @@ contract SettlementCutoverOP3CP is SettlementGateConfig {
     // ── Outputs ───────────────────────────────────────────────────────────────────
 
     function _writeOutputs() internal {
-        string memory name = string.concat("SettlementCutoverOP3CP-10-", tokenSet);
+        string memory name = "SettlementCutoverOP3CP-10";
         string memory header = _getGnosisHeader(vm.toString(block.chainid), addressToHex(OPS_SAFE));
         schedulePath = _writeBundle(string.concat(name, "-step1-schedule"), string.concat(header, _scheduleBatchTx(SETTLEMENT_TIMELOCK, targets, _values(), payloads, CUTOVER_SALT, SETTLEMENT_TIMELOCK_DELAY, true)));
         executePath = _writeBundle(string.concat(name, "-step2-execute"), string.concat(header, _executeBatchTx(SETTLEMENT_TIMELOCK, targets, _values(), payloads, CUTOVER_SALT, true)));
@@ -195,7 +180,6 @@ contract SettlementCutoverOP3CP is SettlementGateConfig {
         vm.serializeBytes(o, "cancelCalldata", abi.encodeCall(TimelockController.cancel, (operationId)));
         vm.serializeAddress(o, "canceller", canceller);
         vm.serializeAddress(o, "spigot", spigot);
-        vm.serializeString(o, "tokenSet", tokenSet);
         vm.serializeAddress(o, "tokens", cutoverTokens);
         vm.serializeAddress(o, "targets", targets);
         vm.serializeBytes(o, "payloads", payloads);
@@ -210,7 +194,7 @@ contract SettlementCutoverOP3CP is SettlementGateConfig {
         console.log("Wrote", executePath);
         console.log("Wrote", operationPath);
         console.log("");
-        console.log("Token set:", tokenSet);
+        console.log("Tokens removed and settled to the Spigot: USDC, USDT");
         console.log("Spigot:", spigot);
         console.log("Credit Coop canceller:", canceller);
         console.log("SettlementTimelock:", SETTLEMENT_TIMELOCK);
@@ -222,12 +206,7 @@ contract SettlementCutoverOP3CP is SettlementGateConfig {
 
     function _simulate() internal {
         TimelockController stl = TimelockController(payable(SETTLEMENT_TIMELOCK));
-        address[] memory kept = _keptTokens();
-        address[2][] memory recipientsKept = new address[2][](kept.length);
-        for (uint256 i = 0; i < kept.length; i++) {
-            recipientsKept[i][0] = SettlementDispatcherV2(payable(RAIN_PROXY)).getSettlementRecipient(kept[i]);
-            recipientsKept[i][1] = SettlementDispatcherV2(payable(REAP_PROXY)).getSettlementRecipient(kept[i]);
-        }
+        address[2] memory usdt0RecipientsBefore = [SettlementDispatcherV2(payable(RAIN_PROXY)).getSettlementRecipient(USDT0), SettlementDispatcherV2(payable(REAP_PROXY)).getSettlementRecipient(USDT0)];
 
         console.log("");
         console.log("=== Schedule the cutover on the SettlementTimelock ===");
@@ -253,18 +232,11 @@ contract SettlementCutoverOP3CP is SettlementGateConfig {
         _execBundleAsSafe(executePath);
         require(stl.isOperationDone(operationId), "SIM FAILED: cutover not done");
 
-        _assertCutover(kept, recipientsKept);
+        _assertCutover(usdt0RecipientsBefore);
         console.log("SettlementCutoverOP3CP simulation passed.");
     }
 
-    /// @dev Of USDC, USDT and USDT0, the ones this token set keeps on the allowlist
-    function _keptTokens() internal view returns (address[] memory kept) {
-        if (cutoverTokens.length == 3) return new address[](0);
-        kept = new address[](1);
-        kept[0] = USDT;
-    }
-
-    function _assertCutover(address[] memory kept, address[2][] memory recipientsKept) internal view {
+    function _assertCutover(address[2] memory usdt0RecipientsBefore) internal view {
         address[2] memory gated = [RAIN_PROXY, REAP_PROXY];
         for (uint256 d = 0; d < 2; d++) {
             SettlementDispatcherV2 sd = SettlementDispatcherV2(payable(gated[d]));
@@ -272,16 +244,14 @@ contract SettlementCutoverOP3CP is SettlementGateConfig {
                 require(!sd.isRefundTransferAllowed(cutoverTokens[i]), "SIM FAILED: cutover token still allowed");
                 require(sd.getSettlementRecipient(cutoverTokens[i]) == spigot, "SIM FAILED: settlement recipient is not the Spigot");
             }
-            for (uint256 i = 0; i < kept.length; i++) {
-                require(sd.isRefundTransferAllowed(kept[i]), "SIM FAILED: kept token removed");
-                require(sd.getSettlementRecipient(kept[i]) == recipientsKept[i][d], "SIM FAILED: kept token's settlement recipient changed");
-            }
+            require(!sd.isRefundTransferAllowed(USDT0), "SIM FAILED: USDT0 allowed");
+            require(sd.getSettlementRecipient(USDT0) == usdt0RecipientsBefore[d], "SIM FAILED: USDT0 settlement recipient changed");
             require(sd.isRefundTransferAllowed(EURC), "SIM FAILED: EURC removed");
             require(sd.isRefundTransferAllowed(ZCHF), "SIM FAILED: ZCHF removed");
             require(sd.useSettlementDispatcherTimelock(), "SIM FAILED: flag changed");
         }
 
-        // PIX and CardOrder keep all five tokens
+        // PIX and CardOrder keep the four seed tokens
         address[] memory seeded = _seedTokens();
         for (uint256 i = 0; i < seeded.length; i++) {
             require(SettlementDispatcherV2(payable(PIX_PROXY)).isRefundTransferAllowed(seeded[i]), "SIM FAILED: PIX allowlist changed");
@@ -289,12 +259,8 @@ contract SettlementCutoverOP3CP is SettlementGateConfig {
         }
         require(RoleRegistry(ROLE_REGISTRY).owner() == UPGRADE_TIMELOCK, "SIM FAILED: CRITICAL: RoleRegistry owner changed");
 
-        console.log("  [OK] Rain and Reap: removed from the refund allowlist and settling to the Spigot:");
-        for (uint256 i = 0; i < cutoverTokens.length; i++) {
-            console.log("      ", cutoverTokens[i]);
-        }
-        if (kept.length == 0) console.log("  [OK] still allowed on Rain and Reap: EURC, ZCHF");
-        else console.log("  [OK] still allowed on Rain and Reap: EURC, ZCHF, and USDT with its settlement recipient unchanged");
+        console.log("  [OK] Rain and Reap: USDC and USDT removed from the refund allowlist and settling to the Spigot");
+        console.log("  [OK] still allowed on Rain and Reap: EURC, ZCHF; USDT0 still not allowed, its settlement recipient unchanged");
         console.log("  [OK] PIX and CardOrder unchanged; RoleRegistry owner unchanged");
     }
 }
