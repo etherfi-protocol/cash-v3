@@ -27,15 +27,19 @@ import { SettlementGateConfig } from "../settlement-gate/SettlementGateConfig.so
  *         a cancel by the Credit Coop canceller (rolled back), then execute after 48h and the end
  *         state. Nothing is broadcast.
  *
- * Env (all required; the script refuses to run without them):
- *   CUTOVER_TOKEN_SET              USDC_USDT_USDT0 (remove all three) or USDC_USDT0 (keep USDT)
- *   CREDIT_COOP_SPIGOT             the Spigot that receives Rain and Reap settlements for those tokens
- *   SETTLEMENT_TIMELOCK_CANCELLER  Credit Coop's canceller; must hold only the canceller role
+ * Spigot: pinned as CREDIT_COOP_SPIGOT in SettlementGateConfig.sol and changed only through a
+ *         reviewed commit. The script refuses to run while the pinned address is zero.
+ *
+ * Env:
+ *   CUTOVER_TOKEN_SET              required: USDC_USDT_USDT0 (remove all three) or USDC_USDT0 (keep USDT)
+ *   SETTLEMENT_TIMELOCK_CANCELLER  required: Credit Coop's canceller; must hold only the canceller role
+ *   CREDIT_COOP_SPIGOT             optional: the Spigot address Credit Coop gave you; the script
+ *                                  refuses to run if it differs from the pinned Spigot
  *
  * Prerequisite: steps 1 to 4 have executed (SettlementGateRolloutOP3CP.s.sol).
  *
  * Usage (no broadcast; writes ./output/SettlementCutoverOP3CP-10-<token set>-*.json):
- *   ENV=mainnet CUTOVER_TOKEN_SET=USDC_USDT_USDT0 CREDIT_COOP_SPIGOT=<address> SETTLEMENT_TIMELOCK_CANCELLER=<address> \
+ *   ENV=mainnet CUTOVER_TOKEN_SET=USDC_USDT_USDT0 SETTLEMENT_TIMELOCK_CANCELLER=<address> [CREDIT_COOP_SPIGOT=<address>] \
  *     forge script scripts/gnosis-txs/SettlementCutoverOP3CP.s.sol --rpc-url $OPTIMISM_RPC -vvv
  */
 contract SettlementCutoverOP3CP is SettlementGateConfig {
@@ -81,7 +85,12 @@ contract SettlementCutoverOP3CP is SettlementGateConfig {
         return vm.envOr("CUTOVER_TOKEN_SET", string(""));
     }
 
-    /// @dev CREDIT_COOP_SPIGOT. Virtual for script tests.
+    /// @dev The pinned Spigot. Virtual for script tests.
+    function _pinnedSpigot() internal view virtual returns (address) {
+        return CREDIT_COOP_SPIGOT;
+    }
+
+    /// @dev CREDIT_COOP_SPIGOT from the env, zero when unset. Virtual for script tests.
     function _spigotInput() internal view virtual returns (address) {
         return vm.envOr("CREDIT_COOP_SPIGOT", address(0));
     }
@@ -102,9 +111,11 @@ contract SettlementCutoverOP3CP is SettlementGateConfig {
         }
         cutoverTokens.push(USDT0);
 
-        spigot = _spigotInput();
+        spigot = _pinnedSpigot();
+        require(spigot != address(0), "CREDIT_COOP_SPIGOT is not pinned in SettlementGateConfig");
+        address spigotInput = _spigotInput();
+        require(spigotInput == address(0) || spigotInput == spigot, "CREDIT_COOP_SPIGOT env differs from the pinned Spigot");
         canceller = _cancellerInput();
-        require(spigot != address(0), "CREDIT_COOP_SPIGOT is unset or zero");
         require(canceller != address(0), "SETTLEMENT_TIMELOCK_CANCELLER is unset or zero");
     }
 

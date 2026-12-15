@@ -59,6 +59,10 @@ abstract contract SettlementGateConfig is EtherFiDeployerHelper, GnosisHelpers {
     uint256 internal constant UPGRADE_TIMELOCK_DELAY = 48 hours;
     uint256 internal constant OPERATING_TIMELOCK_DELAY = 8 hours;
     uint256 internal constant SETTLEMENT_TIMELOCK_DELAY = 48 hours;
+    /// @dev Credit Coop Spigot: receives Rain and Reap settlements of the cutover tokens in step 5.
+    ///      Zero until Credit Coop confirms the address; set it only through a reviewed commit.
+    ///      SettlementCutoverOP3CP refuses to run while it is zero.
+    address internal constant CREDIT_COOP_SPIGOT = address(0);
     /// @dev Safe 1.4.1 MultiSendCallOnly, which the Safe UI uses for a Transaction Builder bundle
     address internal constant MULTISEND_CALL_ONLY = 0x9641d764fc13c8B624c04430C7356C1C7C8102e2;
 

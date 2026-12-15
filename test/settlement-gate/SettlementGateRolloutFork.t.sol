@@ -60,12 +60,14 @@ contract SettlementGateRolloutHarness is SettlementGateRolloutOP3CP {
 contract SettlementCutoverHarness is SettlementCutoverOP3CP {
     string internal dir_;
     string internal tokenSet_;
+    address internal pinnedSpigot_;
     address internal spigot_;
     address internal canceller_;
 
-    constructor(string memory dir__, string memory tokenSet__, address spigot__, address canceller__) {
+    constructor(string memory dir__, string memory tokenSet__, address pinnedSpigot__, address spigot__, address canceller__) {
         dir_ = dir__;
         tokenSet_ = tokenSet__;
+        pinnedSpigot_ = pinnedSpigot__;
         spigot_ = spigot__;
         canceller_ = canceller__;
     }
@@ -80,6 +82,10 @@ contract SettlementCutoverHarness is SettlementCutoverOP3CP {
 
     function _tokenSetInput() internal view override returns (string memory) {
         return tokenSet_;
+    }
+
+    function _pinnedSpigot() internal view override returns (address) {
+        return pinnedSpigot_;
     }
 
     function _spigotInput() internal view override returns (address) {
@@ -390,25 +396,54 @@ contract SettlementGateRolloutForkTest is Test {
     function test_fork_cutover_reverts_withMissingInputs() public {
         _rollout("cutover-inputs-rollout");
 
-        SettlementCutoverHarness h = new SettlementCutoverHarness(_dir("cutover-inputs"), "USDC_USDT_USDT0", address(0), creditCoop);
-        vm.expectRevert(bytes("CREDIT_COOP_SPIGOT is unset or zero"));
-        h.run();
-
-        h = new SettlementCutoverHarness(_dir("cutover-inputs"), "USDC_USDT_USDT0", spigot, address(0));
+        SettlementCutoverHarness h = new SettlementCutoverHarness(_dir("cutover-inputs"), "USDC_USDT_USDT0", spigot, address(0), address(0));
         vm.expectRevert(bytes("SETTLEMENT_TIMELOCK_CANCELLER is unset or zero"));
         h.run();
 
-        h = new SettlementCutoverHarness(_dir("cutover-inputs"), "", spigot, creditCoop);
+        h = new SettlementCutoverHarness(_dir("cutover-inputs"), "", spigot, spigot, creditCoop);
         vm.expectRevert(bytes("CUTOVER_TOKEN_SET must be USDC_USDT_USDT0 or USDC_USDT0"));
         h.run();
 
-        h = new SettlementCutoverHarness(_dir("cutover-inputs"), "USDC_USDT_USDT0", makeAddr("notTheCanceller"), creditCoop);
+        address noCode = makeAddr("notTheCanceller");
+        h = new SettlementCutoverHarness(_dir("cutover-inputs"), "USDC_USDT_USDT0", noCode, noCode, creditCoop);
         vm.expectRevert(bytes("CREDIT_COOP_SPIGOT has no code on this chain"));
         h.run();
 
-        h = new SettlementCutoverHarness(_dir("cutover-inputs"), "USDC_USDT_USDT0", spigot, makeAddr("notTheCanceller"));
+        h = new SettlementCutoverHarness(_dir("cutover-inputs"), "USDC_USDT_USDT0", spigot, spigot, makeAddr("notTheCanceller"));
         vm.expectRevert(bytes("canceller lacks CANCELLER_ROLE on the SettlementTimelock"));
         h.run();
+    }
+
+    function test_fork_cutover_reverts_whenSpigotNotPinned() public {
+        _rollout("cutover-unpinned-rollout");
+
+        // The shipped config: no Spigot pinned yet
+        SettlementCutoverHarness h = new SettlementCutoverHarness(_dir("cutover-unpinned"), "USDC_USDT_USDT0", address(0), address(0), creditCoop);
+        vm.expectRevert(bytes("CREDIT_COOP_SPIGOT is not pinned in SettlementGateConfig"));
+        h.run();
+
+        // An env value cannot stand in for the pinned Spigot
+        h = new SettlementCutoverHarness(_dir("cutover-unpinned"), "USDC_USDT_USDT0", address(0), spigot, creditCoop);
+        vm.expectRevert(bytes("CREDIT_COOP_SPIGOT is not pinned in SettlementGateConfig"));
+        h.run();
+    }
+
+    function test_fork_cutover_reverts_whenEnvSpigotDiffersFromPinned() public {
+        _rollout("cutover-mismatch-rollout");
+
+        address otherSpigot = makeAddr("otherSpigot");
+        vm.etch(otherSpigot, hex"00");
+        SettlementCutoverHarness h = new SettlementCutoverHarness(_dir("cutover-mismatch"), "USDC_USDT_USDT0", spigot, otherSpigot, creditCoop);
+        vm.expectRevert(bytes("CREDIT_COOP_SPIGOT env differs from the pinned Spigot"));
+        h.run();
+    }
+
+    function test_fork_cutover_usesPinnedSpigot_withoutEnvSpigot() public {
+        _rollout("cutover-no-env-rollout");
+
+        new SettlementCutoverHarness(_dir("cutover-no-env"), "USDC_USDT_USDT0", spigot, address(0), creditCoop).run();
+        assertEq(SettlementDispatcherV2(payable(RAIN)).getSettlementRecipient(USDC), spigot);
+        assertEq(SettlementDispatcherV2(payable(REAP)).getSettlementRecipient(USDC), spigot);
     }
 
     function test_fork_cutover_reverts_beforeRollout() public {
@@ -425,7 +460,7 @@ contract SettlementGateRolloutForkTest is Test {
     }
 
     function _cutover(string memory name, string memory tokenSet) internal returns (SettlementCutoverHarness) {
-        return new SettlementCutoverHarness(_dir(name), tokenSet, spigot, creditCoop);
+        return new SettlementCutoverHarness(_dir(name), tokenSet, spigot, spigot, creditCoop);
     }
 
     function _dir(string memory name) internal pure returns (string memory) {
