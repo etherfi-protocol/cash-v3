@@ -109,7 +109,7 @@ contract TradingSafeLighterModuleTest is TradingSafeTestBase {
     uint256 internal constant DEADLINE = type(uint256).max;
     uint48 internal constant ACCOUNT_INDEX = 773_287;
     bytes internal constant TRADING_KEY = hex"0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728";
-    bytes internal constant REVOKED_KEY = hex"a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8";
+    bytes internal constant REVOKED_KEY = hex"9a0bcdcf74177cd0b5cb7d03fe04d3ab679c4a632eee21ea70bc5e007276e7a08a07254215061a5d";
 
     bytes32 internal constant REGISTER_KEY_SIG = keccak256("TradingSafeLighterModule.registerKey");
     bytes32 internal constant DEPOSIT_SIG = keccak256("TradingSafeLighterModule.deposit");
@@ -168,6 +168,13 @@ contract TradingSafeLighterModuleTest is TradingSafeTestBase {
 
         vm.expectRevert(ITradingSafeLighterModule.InvalidConfiguration.selector);
         new TradingSafeLighterModule(address(zkLighter), address(messaging), hex"0102", address(dataProvider));
+
+        vm.expectRevert(ITradingSafeLighterModule.InvalidConfiguration.selector);
+        new TradingSafeLighterModule(address(zkLighter), address(messaging), new bytes(40), address(dataProvider));
+
+        // Second limb is 2^64 - 1, above the field modulus.
+        vm.expectRevert(ITradingSafeLighterModule.InvalidConfiguration.selector);
+        new TradingSafeLighterModule(address(zkLighter), address(messaging), hex"0102030405060708ffffffffffffffff1112131415161718191a1b1c1d1e1f202122232425262728", address(dataProvider));
 
         zkLighter.setUsdc(address(0));
         vm.expectRevert(ITradingSafeLighterModule.InvalidConfiguration.selector);

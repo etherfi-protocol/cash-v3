@@ -2,14 +2,14 @@
 pragma solidity 0.8.28;
 
 interface ITradingSafeLighterModule {
-    /// @notice Emitted when the safe's owners register `pubKey` as the safe's Lighter trading key.
-    event KeyRegistered(address indexed safe, uint48 indexed accountIndex, bytes pubKey);
+    /// @notice Emitted when the safe's owners ask Lighter to set `pubKey` as the safe's trading key.
+    event KeyRegistrationRequested(address indexed safe, uint48 indexed accountIndex, bytes pubKey);
     /// @notice Emitted when `amount` of USDC moves from the safe into its Lighter perps account.
     event Deposited(address indexed safe, uint256 amount);
     /// @notice Emitted when the safe's owners request a withdrawal through Lighter's Ethereum contract.
     event WithdrawRequested(address indexed safe, uint48 indexed accountIndex, uint64 baseAmount);
-    /// @notice Emitted when the revoke role replaces the safe's trading key and cancels its orders.
-    event KeyRevoked(address indexed safe, uint48 indexed accountIndex, uint256 keyEpoch);
+    /// @notice Emitted when the revoke role asks Lighter to replace the safe's trading key and cancel its orders.
+    event KeyRevocationRequested(address indexed safe, uint48 indexed accountIndex, uint256 keyEpoch);
 
     /// @notice Reverts when a constructor argument is unusable.
     error InvalidConfiguration();

@@ -34,6 +34,7 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase, Paus
     /// @notice The one Lighter key slot this module writes.
     uint8 public constant API_KEY_INDEX = 4;
     uint256 private constant PUB_KEY_LENGTH = 40;
+    uint64 private constant GOLDILOCKS_MODULUS = 0xffffffff00000001;
 
     IZkLighter public immutable zkLighter;
     IL1CoreMessaging public immutable l1CoreMessaging;
@@ -44,7 +45,7 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase, Paus
     bytes8 private immutable revokedKeyTail;
 
     /// @notice Incremented on every revoke and bound into the registration digest, so a registration
-    ///         signed before a revoke cannot be submitted after it.
+    ///         signed for the current epoch cannot be submitted after a revoke.
     mapping(address safe => uint256 epoch) public keyEpoch;
 
     bytes32 private constant REGISTER_KEY_SIG = keccak256("TradingSafeLighterModule.registerKey");
@@ -59,6 +60,8 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase, Paus
      */
     constructor(address _zkLighter, address _l1CoreMessaging, bytes memory _revokedPubKey, address _dataProvider) ModuleBase(_dataProvider) {
         if (_zkLighter == address(0) || _l1CoreMessaging == address(0) || _revokedPubKey.length != PUB_KEY_LENGTH) revert InvalidConfiguration();
+
+        _checkPubKey(_revokedPubKey);
 
         (address token,,,,,) = IZkLighter(_zkLighter).assetConfigs(USDC_ASSET_INDEX);
         if (token == address(0)) revert InvalidConfiguration();
@@ -91,7 +94,7 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase, Paus
 
         _exec(safe, address(l1CoreMessaging), abi.encodeCall(IL1CoreMessaging.changePubKey, (accountIndex, API_KEY_INDEX, pubKey)));
 
-        emit KeyRegistered(safe, accountIndex, pubKey);
+        emit KeyRegistrationRequested(safe, accountIndex, pubKey);
     }
 
     /// @inheritdoc ITradingSafeLighterModule
@@ -150,7 +153,7 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase, Paus
 
         IEtherFiSafe(safe).execTransactionFromModule(to, values, data);
 
-        emit KeyRevoked(safe, accountIndex, epoch);
+        emit KeyRevocationRequested(safe, accountIndex, epoch);
     }
 
     /// @notice Pause key registration and deposits. PAUSER role only.
@@ -163,6 +166,21 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase, Paus
     function unpause() external {
         _roleRegistry().onlyUnpauser(msg.sender);
         _unpause();
+    }
+
+    /// @dev Lighter's own key checks: not all zeros, and each of the five little-endian 8-byte limbs
+    ///      below the field modulus. A key failing them would make every revoke revert.
+    function _checkPubKey(bytes memory pubKey) private pure {
+        bool nonZero;
+        for (uint256 i = 0; i < PUB_KEY_LENGTH; i += 8) {
+            uint64 limb;
+            for (uint256 j = 8; j > 0; --j) {
+                limb = (limb << 8) | uint8(pubKey[i + j - 1]);
+            }
+            if (limb >= GOLDILOCKS_MODULUS) revert InvalidConfiguration();
+            if (limb != 0) nonZero = true;
+        }
+        if (!nonZero) revert InvalidConfiguration();
     }
 
     /// @dev Read from Lighter rather than taken as input: Lighter does not check that an account
