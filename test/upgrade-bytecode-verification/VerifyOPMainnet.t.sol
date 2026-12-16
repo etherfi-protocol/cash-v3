@@ -212,12 +212,14 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
     // ---- Cash module ----
 
     function test_verifyBytecode_CashModuleCore() public {
+        vm.skip(cashModuleCoreImpl == PRE_796_CORE_IMPL); // pre-rollout: the pending check covers the new impl
         address local = address(new CashModuleCore(dataProviderProxy));
         _verify("CashModuleCore", cashModuleCoreImpl, local);
     }
 
     function test_verifyBytecode_CashModuleSetters() public {
-        vm.skip(cashModuleSettersImpl == OLD_SETTERS); // pre-rollout: the pending check covers the new setters
+        // pre-rollout: the pending check covers the new setters
+        vm.skip(cashModuleSettersImpl == PRE_796_SETTERS_IMPL || cashModuleSettersImpl == PRE_803_SETTERS_IMPL);
         address local = address(new CashModuleSetters(dataProviderProxy));
         _verify("CashModuleSetters", cashModuleSettersImpl, local);
     }
@@ -228,6 +230,7 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
     }
 
     function test_verifyBytecode_CashEventEmitter() public {
+        vm.skip(cashEventEmitterImpl == PRE_796_EMITTER_IMPL); // pre-rollout: the pending check covers the new impl
         address local = address(new CashEventEmitter(cashModuleProxy));
         _verify("CashEventEmitter", cashEventEmitterImpl, local);
     }
@@ -240,6 +243,7 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
     // ---- Debt manager ----
 
     function test_verifyBytecode_DebtManagerCore() public {
+        vm.skip(debtManagerCoreImpl == PRE_796_DEBT_MANAGER_IMPL || debtManagerCoreImpl == PRE_803_DEBT_MANAGER_IMPL); // pre-rollout: the pending check covers the new impl
         address local = address(new DebtManagerCore(dataProviderProxy));
         _verify("DebtManagerCore", debtManagerCoreImpl, local);
     }
@@ -259,23 +263,32 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
     // ---- Settlement dispatchers ----
 
     function test_verifyBytecode_SettlementDispatcherReap() public {
+        vm.skip(settlementReapImpl == PRE_796_REAP_IMPL); // pre-rollout: the pending check covers the new impl
         address local = address(new SettlementDispatcherV2(BinSponsor.Reap, dataProviderProxy));
         _verify("SettlementDispatcherReap", settlementReapImpl, local);
     }
 
     function test_verifyBytecode_SettlementDispatcherRain() public {
+        vm.skip(settlementRainImpl == PRE_796_RAIN_IMPL); // pre-rollout: the pending check covers the new impl
         address local = address(new SettlementDispatcherV2(BinSponsor.Rain, dataProviderProxy));
         _verify("SettlementDispatcherRain", settlementRainImpl, local);
     }
 
     function test_verifyBytecode_SettlementDispatcherPix() public {
+        vm.skip(settlementPixImpl == PRE_796_PIX_IMPL); // pre-rollout: the pending check covers the new impl
         address local = address(new SettlementDispatcherV2(BinSponsor.PIX, dataProviderProxy));
         _verify("SettlementDispatcherPix", settlementPixImpl, local);
     }
 
     function test_verifyBytecode_SettlementDispatcherCardOrder() public {
+        vm.skip(settlementCardOrderImpl == PRE_796_CARD_ORDER_IMPL); // pre-rollout: the pending check covers the new impl
         address local = address(new SettlementDispatcherV2(BinSponsor.CardOrder, dataProviderProxy));
         _verify("SettlementDispatcherCardOrder", settlementCardOrderImpl, local);
+    }
+
+    function test_verifyBytecode_SettlementDispatcherCorporate() public {
+        address local = address(new SettlementDispatcherV2(BinSponsor.Corporate, dataProviderProxy));
+        _verify("SettlementDispatcherCorporate", _getImpl(_cash("SettlementDispatcherCorporate")), local);
     }
 
     // ---- Top up ----
@@ -487,11 +500,6 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
         _verify("pending EtherFiDataProvider", OP_DP_IMPL, local);
     }
 
-    function test_verifyBytecode_pending_CashModuleSetters() public {
-        address local = address(new CashModuleSetters(dataProviderProxy));
-        _verify("pending CashModuleSetters", NEW_SETTERS, local);
-    }
-
     function test_verifyBytecode_pending_LendGateway() public {
         address local = address(new LendGateway(dataProviderProxy, AAVE_SPOKE));
         _verify("pending LendGateway", NEW_GW_IMPL, local);
@@ -523,6 +531,66 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
         vm.skip(PENDING_STOCK_MIGRATION_IMPL.code.length == 0);
         address local = address(new StockMigrationModule(dataProviderProxy));
         _verify("pending StockMigrationModule", PENDING_STOCK_MIGRATION_IMPL, local);
+    }
+
+    // ---- Pending upgrades: 3CP-796 (uint8 bin sponsor) and 3CP-803 (migrate without supply) ----
+    // All are deployed. The live checks above skip while the proxies still run the code these replace. Once 3CP-803
+    // executes, the live checks cover everything here and this section can go.
+
+    // Live before 3CP-796
+    address constant PRE_796_CORE_IMPL = 0xD4591B40Af911ED7B06b78A0AeE35255429D58B3;
+    address constant PRE_796_SETTERS_IMPL = 0x84ae75c9b2A38dDA378AE89960AD4cba4Cc99636;
+    address constant PRE_796_EMITTER_IMPL = 0x07Db0864e7a922fb77342D83671a6C8010f59e30;
+    address constant PRE_796_DEBT_MANAGER_IMPL = 0xEC22154811Cd6510F4443438e0DbD04ACfb908a1;
+    address constant PRE_796_REAP_IMPL = 0xe98320e0279aD1D2aFF2A01D89DB4276B8e0d681;
+    address constant PRE_796_RAIN_IMPL = 0x759fdBf74f34f66e0d1991e6edF55D1b828a4097;
+    address constant PRE_796_PIX_IMPL = 0x514C4CFe19c63A4d9ad8d1750a9f8f48C286CF0f;
+    address constant PRE_796_CARD_ORDER_IMPL = 0x4bEcc1A98f008934463b7d1159E25a36d98Fea65;
+
+    // Set by 3CP-796 and replaced by 3CP-803
+    address constant PRE_803_SETTERS_IMPL = 0x184107934453A9EFfd8Afb6a1962D87454f946ff;
+    address constant PRE_803_DEBT_MANAGER_IMPL = 0xDd08ea6998b9b1b3BB4D8E93542cB48858dCDD5a;
+
+    // Live after 3CP-803
+    address constant PENDING_CORE_IMPL = 0x894D5895f28bEa8D7ec20818951f1afDF5E3Fa26;
+    address constant PENDING_EMITTER_IMPL = 0x85BcC9cC725848ae1e599649252fa8D9a5706F1F;
+    address constant PENDING_REAP_IMPL = 0xc681E6b2F17CE92849E6060D28D49E2Ee0b7EF47;
+    address constant PENDING_RAIN_IMPL = 0xE380476F12f8A00B51CbbFb91680b12d84a6c9b1;
+    address constant PENDING_PIX_IMPL = 0xdc7A04aE046C699cdD64c7881c986689CAF83f60;
+    address constant PENDING_CARD_ORDER_IMPL = 0xd511123163D70edf29C006220864F023bd19D845;
+    address constant PENDING_SETTERS_IMPL = 0xD15f3e0DcB8468494fad78Abc5147aCe340710D2;
+    address constant PENDING_DEBT_MANAGER_IMPL = 0x4ee2F5723679258e0C79f6f0a6d31ce3066e80a7;
+
+    function test_verifyBytecode_pending_CashModuleCore() public {
+        _verify("pending CashModuleCore", PENDING_CORE_IMPL, address(new CashModuleCore(dataProviderProxy)));
+    }
+
+    function test_verifyBytecode_pending_CashModuleSetters() public {
+        _verify("pending CashModuleSetters", PENDING_SETTERS_IMPL, address(new CashModuleSetters(dataProviderProxy)));
+    }
+
+    function test_verifyBytecode_pending_CashEventEmitter() public {
+        _verify("pending CashEventEmitter", PENDING_EMITTER_IMPL, address(new CashEventEmitter(cashModuleProxy)));
+    }
+
+    function test_verifyBytecode_pending_DebtManagerCore() public {
+        _verify("pending DebtManagerCore", PENDING_DEBT_MANAGER_IMPL, address(new DebtManagerCore(dataProviderProxy)));
+    }
+
+    function test_verifyBytecode_pending_SettlementDispatcherReap() public {
+        _verify("pending SettlementDispatcherReap", PENDING_REAP_IMPL, address(new SettlementDispatcherV2(BinSponsor.Reap, dataProviderProxy)));
+    }
+
+    function test_verifyBytecode_pending_SettlementDispatcherRain() public {
+        _verify("pending SettlementDispatcherRain", PENDING_RAIN_IMPL, address(new SettlementDispatcherV2(BinSponsor.Rain, dataProviderProxy)));
+    }
+
+    function test_verifyBytecode_pending_SettlementDispatcherPix() public {
+        _verify("pending SettlementDispatcherPix", PENDING_PIX_IMPL, address(new SettlementDispatcherV2(BinSponsor.PIX, dataProviderProxy)));
+    }
+
+    function test_verifyBytecode_pending_SettlementDispatcherCardOrder() public {
+        _verify("pending SettlementDispatcherCardOrder", PENDING_CARD_ORDER_IMPL, address(new SettlementDispatcherV2(BinSponsor.CardOrder, dataProviderProxy)));
     }
 
     // ---- Helpers ----
