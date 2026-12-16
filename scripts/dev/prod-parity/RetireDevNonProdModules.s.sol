@@ -16,8 +16,8 @@ import { Utils } from "../../utils/Utils.sol";
  *         Also retires 0xd41b7A19FFf428Dbb9fe8BCCBf6217F36AF7deD7, which matches prod's OpenOceanSwapModule but is a
  *         duplicate of 0xBcd151d40d0293b8bc263bb7FE6f3567017F26AF, the one cash-be dev uses.
  *
- *         Kept: 0x1Be35a19955606B43B812737375cBada8A95A440, an old SafeAssetRecoveryModule that cash-be dev still
- *         calls. Retire it once cash-be dev uses 0xf7eF41dCd3f807A001929c1559CF5Db0C5Eb0199, which matches prod.
+ *         0x1Be35a19955606B43B812737375cBada8A95A440 (old SafeAssetRecoveryModule) could only go after cash-be dev
+ *         moved to 0xf7eF41dCd3f807A001929c1559CF5Db0C5Eb0199 (cash-be #12370).
  *
  *         Idempotent. With PRIVATE_KEY unset the run impersonates DEV_ADMIN (fork simulation).
  *
@@ -64,7 +64,7 @@ contract RetireDevNonProdModules is Utils {
     }
 
     function _optimism() internal pure returns (address[] memory old) {
-        old = new address[](20);
+        old = new address[](21);
         old[0] = 0xE0E41aD11FD94693036A39bDDF09d520baf3730d;
         old[1] = 0x7a9294A22A5863942135430e6F736B82C210a787;
         old[2] = 0x5a38410881153157c9Dbb402C26AE21BC09fc259;
@@ -85,6 +85,7 @@ contract RetireDevNonProdModules is Utils {
         old[17] = 0x7b370f2582C07D042408304D720Bbef5133cA0B2;
         old[18] = 0x1bfCca1f03252D6734dCaB45F37AE3f81f6E0781;
         old[19] = 0xd41b7A19FFf428Dbb9fe8BCCBf6217F36AF7deD7;
+        old[20] = 0x1Be35a19955606B43B812737375cBada8A95A440;
     }
 
     function _ethereum() internal pure returns (address[] memory old) {
