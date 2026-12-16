@@ -2,6 +2,7 @@
   "addresses": {
     "RoleRegistry": "0xa322a04d1e2Cb44672473740F9F35B057FA29CFB",
     "TopUpSourceFactory": "0xDe69649e21DDceeC86738211dCe6f7Bb4DEcd27B",
+    "AssetRecoveryDispatcher": "0x7C5a217fdBe7508Ee128c221Cc8526A71Ee161C6",
     "StargateAdapter": "0x98A824ba25e8B0a865113A06949f73B8749D1444",
     "OptimismBridgeAdapter": "0x89c53adFb68d6d6cdB4a2b3D2c065C3BfEc369E4",
     "HopBridgeAdapter": "0xDf76325f1a9E6C6B246BEDe638A54003b40a8cBA",
