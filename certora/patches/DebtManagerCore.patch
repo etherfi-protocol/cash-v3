@@ -10,4 +10,4 @@ index 309fc49..95d0f51 100644
 +import { EnumerableSet as EnumerableSetLib } from "@openzeppelin/contracts/utils/structs/EnumerableSet.sol";
  
  import { ICashLens } from "../interfaces/ICashLens.sol";
- import { BinSponsor, ICashModule } from "../interfaces/ICashModule.sol";
+ import { ICashModule } from "../interfaces/ICashModule.sol";
