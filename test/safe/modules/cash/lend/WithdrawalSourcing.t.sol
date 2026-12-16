@@ -116,12 +116,13 @@ contract WithdrawalSourcingTest is CashGatewayTestSetup {
     function test_requestWithdrawal_fullExitAtQuoteAfterAccrual() public {
         _supplyToGateway(address(safe), address(usdc), 5000e6);
 
-        // An independent borrower drives USDC utilization so the supplied balance accrues interest
+        // An independent borrower drives USDC utilization so the supplied balance accrues interest. The fork uses
+        // the live weETH price, so the collateral covers the 500k borrow at 80% LTV down to about $625 a weETH.
         address borrower = makeAddr("dustBorrower");
-        deal(address(weETH), borrower, 400 ether);
+        deal(address(weETH), borrower, 1000 ether);
         vm.startPrank(borrower);
-        weETH.approve(address(spoke), 400 ether);
-        spoke.supply(weethReserveId, 400 ether, borrower);
+        weETH.approve(address(spoke), 1000 ether);
+        spoke.supply(weethReserveId, 1000 ether, borrower);
         spoke.setUsingAsCollateral(weethReserveId, true, borrower);
         spoke.borrow(usdcReserveId, 500_000e6, borrower);
         vm.stopPrank();

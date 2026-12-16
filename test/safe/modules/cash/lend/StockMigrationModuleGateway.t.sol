@@ -7,7 +7,8 @@ import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/Mes
 
 import { UUPSProxy } from "../../../../../src/UUPSProxy.sol";
 import { DebtManagerStorageContract } from "../../../../../src/debt-manager/DebtManagerStorageContract.sol";
-import { BinSponsor, ICashModule } from "../../../../../src/interfaces/ICashModule.sol";
+import { ICashModule } from "../../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../../scripts/utils/BinSponsor.sol";
 import { IDebtManager } from "../../../../../src/interfaces/IDebtManager.sol";
 import { StockMigrationModule } from "../../../../../src/migration/StockMigrationModule.sol";
 import { IAaveV4PriceFeed } from "../../../../../src/interfaces/IAaveV4PriceFeed.sol";
@@ -108,6 +109,19 @@ contract StockMigrationModuleGatewayTest is CashGatewayTestSetup {
         assertEq(standIn.balanceOf(address(module)), SUPPLIED, "stand-in not collected");
         assertEq(wrapper.balanceOf(address(safe)), 0, "wrapper left loose");
         assertEq(gw.healthFactor(address(safe)), healthBefore, "health factor moved");
+    }
+
+    /// The supplied leg withdraws the stand-in to the safe, never to the module, so a gateway that pays
+    /// withdrawals only to the safe or a settlement dispatcher still lets the migration through.
+    function test_migrate_suppliedPosition_withdrawsToSafe() public {
+        _buildGatewayPosition(address(safe), address(standIn), SUPPLIED, address(usdc), DEBT);
+
+        vm.expectCall(address(gw), abi.encodeCall(gw.withdraw, (address(safe), address(standIn), SUPPLIED, address(safe))));
+        vm.prank(keeper);
+        module.migrate(address(safe), address(standIn));
+
+        assertEq(standIn.balanceOf(address(safe)), 0, "stand-in left in the safe");
+        assertEq(standIn.balanceOf(address(module)), SUPPLIED, "stand-in not collected");
     }
 
     /// Loose stand-in is swapped and the wrapper is supplied to the gateway.

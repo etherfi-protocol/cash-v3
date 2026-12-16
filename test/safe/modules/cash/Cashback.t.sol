@@ -4,7 +4,8 @@ pragma solidity ^0.8.28;
 import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 
 import { CashModuleTestSetup, DebtManagerCore, DebtManagerAdmin, CashVerificationLib, ICashModule, IERC20, MessageHashUtils } from "./CashModuleTestSetup.t.sol";
-import { BinSponsor, SafeTiers, Cashback, CashbackTokens } from "../../../../src/interfaces/ICashModule.sol";
+import { SafeTiers, Cashback, CashbackTokens } from "../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../scripts/utils/BinSponsor.sol";
 import { SignatureUtils } from "../../../../src/libraries/SignatureUtils.sol";
 import { ModuleBase } from "../../../../src/modules/ModuleBase.sol";
 import { CashEventEmitter } from "../../../../src/modules/cash/CashEventEmitter.sol";

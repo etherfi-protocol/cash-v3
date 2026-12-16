@@ -104,6 +104,8 @@ contract TradingSafeLiquidDepositModuleForkE2E is Test {
         mods[0] = address(module);
         bool[] memory flags = new bool[](1);
         flags[0] = true;
+        // The upgraded DataProvider gates configureDefaultModules on the RoleRegistry owner.
+        vm.prank(roleRegistryOwner);
         dataProvider.configureDefaultModules(mods, flags);
     }
 

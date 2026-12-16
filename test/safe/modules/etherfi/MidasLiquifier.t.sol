@@ -5,7 +5,8 @@ import { StdStorage, stdStorage } from "forge-std/Test.sol";
 
 import { UUPSProxy } from "../../../../src/UUPSProxy.sol";
 import { IAggregatorV3 } from "../../../../src/interfaces/IAggregatorV3.sol";
-import { BinSponsor, Cashback, ICashModule, Mode } from "../../../../src/interfaces/ICashModule.sol";
+import { Cashback, ICashModule, Mode } from "../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../scripts/utils/BinSponsor.sol";
 import { IDebtManager } from "../../../../src/interfaces/IDebtManager.sol";
 import { IMidasVault } from "../../../../src/interfaces/IMidasVault.sol";
 import { MockERC20 } from "../../../../src/mocks/MockERC20.sol";

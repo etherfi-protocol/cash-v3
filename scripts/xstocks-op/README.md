@@ -71,6 +71,32 @@ raw stock's existing USD entry. The Aave feed composes the same two legs, so the
 price a wrapper identically, and neither depends on the relay keeper that the stand-ins use. The simulation
 asserts both prices land within 10 bps of the stand-in's.
 
+## StockMigrationModule withdraw-to-safe upgrade (cash-v3 #376)
+
+The re-gated LendGateway in #356 pays a withdrawal only to the safe or a settlement dispatcher. The live
+StockMigrationModule withdraws a supplied stand-in to itself, so it has to be upgraded before #359 upgrades
+the gateway. `StockMigrationWithdrawFix3CP.s.sol` deploys the #376 implementation and writes the Upgrade
+Safe bundles.
+
+1. **Deploy the implementation** (EOA, registered EtherFiDeployer deployer). CREATE3 pins it at
+   `0xa8f3FF7eeFfd180Ac181c563d08C16dBA3EA7941`.
+
+   ```sh
+   forge script scripts/xstocks-op/StockMigrationWithdrawFix3CP.s.sol --sig "deploy()" --rpc-url $OPTIMISM_RPC --account dev-admin --broadcast --verify
+   ```
+
+2. **Generate the bundles** (no broadcast). Rehearses the deploy when it has not happened, replays both
+   bundles on a fork and migrates sample safes holding each stand-in after the upgrade.
+
+   ```sh
+   forge script scripts/xstocks-op/StockMigrationWithdrawFix3CP.s.sol --rpc-url $OPTIMISM_RPC --sender 0x7D829d50aAF400B8B29B3b311F4aD70aD819DC6E --no-isolate -vvv
+   ```
+
+   | Bundle | Safe | When | What |
+   |---|---|---|---|
+   | `upgrade-safe-schedule` | Upgrade | session day | schedule `upgradeToAndCall(impl, "")` on the StockMigrationModule proxy (2d) |
+   | `upgrade-safe-execute` | Upgrade | 2d later, before the #359 governance execute | execute the upgrade |
+
 ## Out of scope here
 
 The mirror float in TopUpDest and the stand-in reserves are retired after the swaps, in a separate bundle.

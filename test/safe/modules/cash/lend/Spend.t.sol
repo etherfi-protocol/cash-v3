@@ -4,7 +4,8 @@ pragma solidity ^0.8.28;
 import { IERC20Metadata } from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import { ISpoke } from "aave-v4/spoke/interfaces/ISpoke.sol";
 
-import { BinSponsor, Cashback, ICashModule, Mode } from "../../../../../src/interfaces/ICashModule.sol";
+import { Cashback, ICashModule, Mode } from "../../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../../scripts/utils/BinSponsor.sol";
 import { ILendGateway } from "../../../../../src/interfaces/ILendGateway.sol";
 import { IPriceProvider } from "../../../../../src/interfaces/IPriceProvider.sol";
 import { CashEventEmitter } from "../../../../../src/modules/cash/CashEventEmitter.sol";
@@ -694,5 +695,41 @@ contract SpendCreditTokenGateTest is CashModuleSpendAaveTest {
         // The card settlement token (borrowable AND spend asset) is unaffected
         (bool okUsdc,) = cashLens.canSpend(address(safe), txId, _tokens(address(usdc)), _amounts(100e6));
         assertTrue(okUsdc, "usdc credit spend unaffected");
+    }
+
+    // ================ bin sponsors without a named storage slot ================
+
+    /// A credit spend for a bin sponsor stored in the dispatcher mapping (Corporate) borrows on Aave and lands
+    /// at that dispatcher: the gateway must accept it as a lend recipient.
+    function test_spend_credit_routesToCorporateDispatcher() public {
+        address corporate = makeAddr("corporateDispatcher");
+        vm.prank(owner);
+        cashModule.setSettlementDispatcher(BinSponsor.Corporate, corporate);
+
+        _supplyToGateway(address(safe), address(weETH), 1 ether);
+        deal(address(weETH), address(safe), 0);
+        deal(address(usdc), address(safe), 0);
+        _enterCreditMode();
+
+        vm.prank(etherFiWallet);
+        cashModule.spend(address(safe), txId, BinSponsor.Corporate, _tokens(address(usdc)), _amounts(50e6), _noCashback());
+
+        assertEq(usdc.balanceOf(corporate), 50e6, "borrowed funds routed to the Corporate dispatcher");
+        assertApproxEqAbs(gw.debtOf(address(safe), address(usdc)), 50e6, 2, "debt opened on Aave");
+    }
+
+    /// A debit spend for Corporate withdraws the Aave-supplied balance straight to the Corporate dispatcher.
+    function test_spend_debit_routesToCorporateDispatcher() public {
+        address corporate = makeAddr("corporateDispatcher");
+        vm.prank(owner);
+        cashModule.setSettlementDispatcher(BinSponsor.Corporate, corporate);
+
+        _supplyToGateway(address(safe), address(usdc), 100e6);
+        deal(address(usdc), address(safe), 0);
+
+        vm.prank(etherFiWallet);
+        cashModule.spend(address(safe), txId, BinSponsor.Corporate, _tokens(address(usdc)), _amounts(60e6), _noCashback());
+
+        assertEq(usdc.balanceOf(corporate), 60e6, "withdrawn supply routed to the Corporate dispatcher");
     }
 }

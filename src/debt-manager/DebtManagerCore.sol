@@ -6,7 +6,7 @@ import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import { EnumerableSetLib } from "solady/utils/EnumerableSetLib.sol";
 
 import { ICashLens } from "../interfaces/ICashLens.sol";
-import { BinSponsor, ICashModule } from "../interfaces/ICashModule.sol";
+import { ICashModule } from "../interfaces/ICashModule.sol";
 import { IDebtManager } from "../interfaces/IDebtManager.sol";
 import { IEtherFiDataProvider } from "../interfaces/IEtherFiDataProvider.sol";
 import { ILendGateway } from "../interfaces/ILendGateway.sol";
@@ -468,7 +468,7 @@ contract DebtManagerCore is DebtManagerStorageContract {
      * @param token Address of the token to borrow
      * @param amount Amount of tokens to borrow
      */
-    function borrow(BinSponsor binSponsor, address token, uint256 amount) public whenNotPaused nonReentrant onlyEtherFiSafe onlyLegacySafe(msg.sender) {
+    function borrow(uint8 binSponsor, address token, uint256 amount) public whenNotPaused nonReentrant onlyEtherFiSafe onlyLegacySafe(msg.sender) {
         DebtManagerStorage storage $ = _getDebtManagerStorage();
 
         if (!isBorrowToken(token)) revert UnsupportedBorrowToken();

@@ -7,7 +7,7 @@ import { UUPSUpgradeable } from "@openzeppelin/contracts-upgradeable/proxy/utils
 import { CashModuleTestSetup } from "../CashModuleTestSetup.t.sol";
 import { UpgradeableProxy } from "../../../../../src/utils/UpgradeableProxy.sol";
 import { SettlementDispatcherV2 } from "../../../../../src/settlement-dispatcher/SettlementDispatcherV2.sol";
-import { BinSponsor } from "../../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../../scripts/utils/BinSponsor.sol";
 import { IFraxCustodian } from "../../../../../src/interfaces/IFraxCustodian.sol";
 import { IFraxRemoteHop } from "../../../../../src/interfaces/IFraxRemoteHop.sol";
 import { IOFT, MessagingFee, SendParam } from "../../../../../src/interfaces/IOFT.sol";

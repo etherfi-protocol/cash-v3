@@ -173,14 +173,7 @@ contract StockMigrationModule is ModuleBase, ModuleCheckBalance, ModuleLendGatew
         }
         if (IERC20(wrapper).balanceOf(address(this)) < supplied + loose) revert InsufficientSeed();
 
-        if (supplied != 0) {
-            // Supply the wrapper before withdrawing the stand-in so the position never loses collateral.
-            // The gateway pulls the wrapper from the safe, so it goes there first.
-            ILendGateway lendGateway = gateway();
-            IERC20(wrapper).safeTransfer(safe, supplied);
-            lendGateway.supply(safe, wrapper, supplied);
-            lendGateway.withdraw(safe, standIn, supplied, address(this));
-        }
+        if (supplied != 0) _swapSupplied(safe, standIn, wrapper, supplied);
 
         if (loose != 0) {
             // Wrapper lands before the stand-in leaves: a legacy safe's health check runs on the transfer out
@@ -193,6 +186,19 @@ contract StockMigrationModule is ModuleBase, ModuleCheckBalance, ModuleLendGatew
 
         emit Migrated(safe, standIn, wrapper, supplied, loose);
         return (supplied, loose);
+    }
+
+    /// @dev Swaps `supplied` of the safe's Aave stand-in for wrapper. The wrapper is supplied before the stand-in
+    ///      is withdrawn so the position never loses collateral; the gateway pulls it from the safe, so it goes
+    ///      there first. The stand-in is withdrawn to the safe, since the gateway pays withdrawals only to the safe
+    ///      or a settlement dispatcher, then collected like the loose leg, for the amount the withdrawal delivered.
+    function _swapSupplied(address safe, address standIn, address wrapper, uint256 supplied) internal {
+        ILendGateway lendGateway = gateway();
+        IERC20(wrapper).safeTransfer(safe, supplied);
+        lendGateway.supply(safe, wrapper, supplied);
+        uint256 balanceBefore = IERC20(standIn).balanceOf(safe);
+        lendGateway.withdraw(safe, standIn, supplied, safe);
+        _safeTransferOut(safe, standIn, IERC20(standIn).balanceOf(safe) - balanceBefore);
     }
 
     /// @dev Has the safe send `amount` of `token` here

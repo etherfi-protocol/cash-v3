@@ -6,7 +6,8 @@ import { stdJson } from "forge-std/StdJson.sol";
 import { Test } from "forge-std/Test.sol";
 
 import { CashEventEmitter } from "../../src/modules/cash/CashEventEmitter.sol";
-import { CashModuleCore, BinSponsor } from "../../src/modules/cash/CashModuleCore.sol";
+import { CashModuleCore } from "../../src/modules/cash/CashModuleCore.sol";
+import { BinSponsor } from "../utils/BinSponsor.sol";
 import { CashModuleSetters } from "../../src/modules/cash/CashModuleSetters.sol";
 import { CashLens } from "../../src/modules/cash/CashLens.sol";
 import { DebtManagerCore } from "../../src/debt-manager/DebtManagerCore.sol";

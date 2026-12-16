@@ -10,7 +10,8 @@ import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import { Vm } from "forge-std/Vm.sol";
 
 import { UUPSProxy } from "../../src/UUPSProxy.sol";
-import { BinSponsor, Cashback, ICashModule, SafeData } from "../../src/interfaces/ICashModule.sol";
+import { Cashback, ICashModule, SafeData } from "../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../scripts/utils/BinSponsor.sol";
 import { IPaymentLinkModule } from "../../src/interfaces/IPaymentLinkModule.sol";
 import { IPriceProvider } from "../../src/interfaces/IPriceProvider.sol";
 import { ModuleBase } from "../../src/modules/ModuleBase.sol";

@@ -11,6 +11,8 @@ function chainIdToChainName(chainId:string) : string {
 }
 
 const OPEN_OCEAN_API_ENDPOINT = `https://open-api-pro.openocean.finance/v4`;
+// swap(address,(address,address,address,address,uint256,uint256,uint256,uint256,address,bytes),(uint256,uint256,uint256,bytes)[])
+const OPEN_OCEAN_SWAP_SELECTOR = "0x90411a32";
 const apikey = process.env.OPENOCEAN_API_KEY;
 
 if (!apikey) throw new Error("OPENOCEAN_API_KEY not found in the .env");
@@ -64,6 +66,9 @@ const getOpenOceanSwapData = async ({
   };
 
   let retries = 5;
+  // The API picks the router entry point per request and sometimes returns simpleSwap (0x0a9704d5).
+  // OpenOceanSwapModule only decodes swap (0x90411a32) and panics on anything else, so ask again.
+  let routeRetries = 10;
 
   const API_ENDPOINT = `${OPEN_OCEAN_API_ENDPOINT}/${chainIdToChainName(chainId)}/swap`;
 
@@ -81,7 +86,13 @@ const getOpenOceanSwapData = async ({
         throw Error("response is missing data.data");
       }   
       
-      return response.data.data.data;
+      const data: string = response.data.data.data;
+      if (!data.startsWith(OPEN_OCEAN_SWAP_SELECTOR)) {
+        if (--routeRetries <= 0) throw Error(`OpenOcean kept returning ${data.slice(0, 10)}, not swap (${OPEN_OCEAN_SWAP_SELECTOR})`);
+        await new Promise((r) => setTimeout(r, 1000));
+        continue;
+      }
+      return data;
     } catch (err: any) {
       if (err.response) {
         console.error("Response data  : ", err.response.data);

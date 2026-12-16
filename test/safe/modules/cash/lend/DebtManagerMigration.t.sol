@@ -6,7 +6,8 @@ import { Vm } from "forge-std/Vm.sol";
 
 import { DebtManagerCore } from "../../../../../src/debt-manager/DebtManagerCore.sol";
 import { DebtManagerStorageContract } from "../../../../../src/debt-manager/DebtManagerStorageContract.sol";
-import { BinSponsor, Cashback, ICashModule, Mode } from "../../../../../src/interfaces/ICashModule.sol";
+import { Cashback, ICashModule, Mode } from "../../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../../scripts/utils/BinSponsor.sol";
 import { CashVerificationLib } from "../../../../../src/libraries/CashVerificationLib.sol";
 import { CashEventEmitter } from "../../../../../src/modules/cash/CashEventEmitter.sol";
 import { UpgradeableProxy } from "../../../../../src/utils/UpgradeableProxy.sol";

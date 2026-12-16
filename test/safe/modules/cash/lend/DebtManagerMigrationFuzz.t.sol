@@ -5,7 +5,8 @@ import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 
 import { DebtManagerCore } from "../../../../../src/debt-manager/DebtManagerCore.sol";
 import { DebtManagerStorageContract } from "../../../../../src/debt-manager/DebtManagerStorageContract.sol";
-import { BinSponsor, Cashback, Mode } from "../../../../../src/interfaces/ICashModule.sol";
+import { Cashback, Mode } from "../../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../../scripts/utils/BinSponsor.sol";
 import { CashGatewayTestSetup } from "./CashGatewayTestSetup.t.sol";
 
 /**
