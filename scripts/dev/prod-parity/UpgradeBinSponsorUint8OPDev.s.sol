@@ -50,6 +50,9 @@ contract UpgradeBinSponsorUint8OPDev is EtherFiDeployerHelper, ContractCodeCheck
     address private constant DISPATCHER_PIX = 0xe61c5A65d26fDf27260cf34281a691a227C34bA3;
     address private constant DISPATCHER_CARD_ORDER = 0x8e7AB8E9037FBd6C91f3758c6c9E2abf92675Aea;
 
+    /// @dev CashModule setters live before this upgrade (3CP-789 code)
+    address private constant PREVIOUS_SETTERS = 0xA8b34168AEeC357b394B715f7ebbE6E63A1dF296;
+
     // -- Libraries prod's 3CP-796 implementations link --
     address private constant CASH_LEND_LIB = 0xAa7972C650d6e4cf6ccBC6E1686e9dc60Fb7FafB;
 
@@ -61,6 +64,9 @@ contract UpgradeBinSponsorUint8OPDev is EtherFiDeployerHelper, ContractCodeCheck
             require(ICashModule(CASH_MODULE).getSettlementDispatcher(id) == _dispatcher(id), "live dispatcher differs from the recorded one");
             require(uint8(SettlementDispatcherV2(payable(_dispatcher(id))).binSponsor()) == id, "dispatcher bin sponsor");
         }
+
+        address liveSetters = CashModuleCore(CASH_MODULE).getCashModuleSetters();
+        require(liveSetters == PREVIOUS_SETTERS || liveSetters == _predictAddress(string.concat(SALT_PREFIX, "CashModuleSettersImpl")), "dev is past 3CP-796: this would downgrade it");
 
         _startBroadcast();
 
