@@ -2,8 +2,8 @@
 pragma solidity 0.8.28;
 
 import { IERC20 } from "@openzeppelin/contracts/interfaces/IERC20.sol";
-import { Pausable } from "@openzeppelin/contracts/utils/Pausable.sol";
 import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
+import { SafeCast } from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 
 import { IEtherFiSafe } from "../interfaces/IEtherFiSafe.sol";
 import { IL1CoreMessaging, IZkLighter } from "../interfaces/ILighter.sol";
@@ -14,48 +14,65 @@ import { ModuleBase } from "../modules/ModuleBase.sol";
 /**
  * @title TradingSafeLighterModule
  * @author ether.fi
- * @notice Safe module on Ethereum mainnet through which a TradingSafe operates the Lighter perps
- *         account it owns: register the trading key, deposit USDC, and request a withdrawal.
- * @dev Every call the safe makes is encoded here: fixed Lighter contracts, USDC, the perps route,
- *      one key slot, and the account index Lighter records for the safe. Nothing is caller-supplied
- *      beyond the key, the amount and the deadline, all of which the owner quorum signs.
+ * @notice Safe module on Ethereum mainnet through which a TradingSafe operates the Lighter accounts
+ *         it owns: register the trading key, deposit any asset Lighter lists, and request
+ *         withdrawals and public pool share burns through Lighter's Ethereum contracts.
+ * @dev Every call the safe makes is encoded here against fixed Lighter contracts and one key slot.
+ *      Deposits always credit the safe itself. The owner quorum signs every other input.
  * @dev The relayer is untrusted, so owner-signed functions are permissionless. Replay protection is
- *      the safe nonce. Pausing stops `registerKey` and `deposit` only; `forceWithdraw` and
- *      `emergencyRevoke` stay available.
+ *      the safe nonce.
+ * @dev Deposits and key registration pause separately, unlike the other TradingSafe modules, which
+ *      pause as a whole. A problem at Lighter calls for stopping deposits while owners can still
+ *      set a key to manage open positions; a problem with key registration calls for the reverse.
+ *      `forceWithdraw`, `forceBurnShares` and `emergencyRevoke` cannot be paused.
  */
-contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase, Pausable {
+contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase {
     using MessageHashUtils for bytes32;
+    using SafeCast for uint256;
 
     /// @notice Role allowed to cut off a safe's trading key.
     bytes32 public constant TRADING_SAFE_LIGHTER_REVOKE_ROLE = keccak256("TRADING_SAFE_LIGHTER_REVOKE_ROLE");
 
-    uint16 public constant USDC_ASSET_INDEX = 3;
-    uint8 public constant ROUTE_PERPS = 0;
+    /// @notice Lighter's asset index for ETH, the one asset deposited as call value.
+    uint16 public constant NATIVE_ASSET_INDEX = 1;
     /// @notice The one Lighter key slot this module writes.
     uint8 public constant API_KEY_INDEX = 4;
+    /// @notice Highest Lighter master account index; sub-accounts and pools are numbered above it.
+    uint48 public constant MAX_MASTER_ACCOUNT_INDEX = 2 ** 47 - 1;
     uint256 private constant PUB_KEY_LENGTH = 40;
     uint64 private constant GOLDILOCKS_MODULUS = 0xffffffff00000001;
 
     IZkLighter public immutable zkLighter;
     IL1CoreMessaging public immutable l1CoreMessaging;
-    address public immutable usdc;
 
     // The unusable key, split because a 40-byte value does not fit one immutable.
     bytes32 private immutable revokedKeyHead;
     bytes8 private immutable revokedKeyTail;
 
-    /// @notice Incremented on every revoke and bound into the registration digest, so a registration
-    ///         signed for the current epoch cannot be submitted after a revoke.
+    /// @notice Incremented on every revoke and bound into the registration and deposit digests, so
+    ///         one signed for the current epoch cannot be submitted after a revoke.
     mapping(address safe => uint256 epoch) public keyEpoch;
+
+    mapping(Action action => bool isPaused) public paused;
 
     bytes32 private constant REGISTER_KEY_SIG = keccak256("TradingSafeLighterModule.registerKey");
     bytes32 private constant DEPOSIT_SIG = keccak256("TradingSafeLighterModule.deposit");
     bytes32 private constant FORCE_WITHDRAW_SIG = keccak256("TradingSafeLighterModule.forceWithdraw");
+    bytes32 private constant FORCE_BURN_SHARES_SIG = keccak256("TradingSafeLighterModule.forceBurnShares");
+
+    modifier whenNotPaused(Action action) {
+        if (paused[action]) revert ActionPaused(action);
+        _;
+    }
 
     /**
      * @param _zkLighter Lighter's collateral contract.
      * @param _l1CoreMessaging Lighter's messaging contract.
-     * @param _revokedPubKey 40-byte Lighter public key nobody holds the private key for.
+     * @param _revokedPubKey 40-byte Lighter public key nobody holds the private key for. It is
+     *        derived from a hash, not from a private key: limb i (0 to 4) is the first 8 bytes,
+     *        little-endian, of sha256("ether.fi revoked Lighter trading key|<counter>|<i>"), with
+     *        the lowest counter from 0 whose five limbs are below the field modulus and decode to
+     *        a point on Lighter's curve. That counter is 2.
      * @param _dataProvider EtherFi data provider (resolves the safe factory and role registry).
      */
     constructor(address _zkLighter, address _l1CoreMessaging, bytes memory _revokedPubKey, address _dataProvider) ModuleBase(_dataProvider) {
@@ -63,21 +80,15 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase, Paus
 
         _checkPubKey(_revokedPubKey);
 
-        (address token,,,,,) = IZkLighter(_zkLighter).assetConfigs(USDC_ASSET_INDEX);
-        if (token == address(0)) revert InvalidConfiguration();
-
         zkLighter = IZkLighter(_zkLighter);
         l1CoreMessaging = IL1CoreMessaging(_l1CoreMessaging);
-        usdc = token;
 
-        bytes32 head;
-        bytes8 tail;
-        assembly {
-            head := mload(add(_revokedPubKey, 0x20))
-            tail := mload(add(_revokedPubKey, 0x40))
+        uint64 tail;
+        for (uint256 i = 32; i < PUB_KEY_LENGTH; ++i) {
+            tail = (tail << 8) | uint8(_revokedPubKey[i]);
         }
-        revokedKeyHead = head;
-        revokedKeyTail = tail;
+        revokedKeyHead = bytes32(_revokedPubKey);
+        revokedKeyTail = bytes8(tail);
     }
 
     function setupModule(bytes calldata) external override { }
@@ -88,59 +99,63 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase, Paus
     }
 
     /// @inheritdoc ITradingSafeLighterModule
-    function registerKey(address safe, bytes calldata pubKey, uint256 deadline, address[] calldata signers, bytes[] calldata signatures) external whenNotPaused onlyEtherFiSafe(safe) {
-        uint48 accountIndex = _accountIndex(safe);
+    function registerKey(address safe, bytes calldata pubKey, uint256 deadline, address[] calldata signers, bytes[] calldata signatures) external whenNotPaused(Action.RegisterKey) onlyEtherFiSafe(safe) {
         _verifySignatures(safe, REGISTER_KEY_SIG, keccak256(abi.encode(keccak256(pubKey), keyEpoch[safe])), deadline, signers, signatures);
+        uint48 accountIndex = _masterAccountIndex(safe);
 
-        _exec(safe, address(l1CoreMessaging), abi.encodeCall(IL1CoreMessaging.changePubKey, (accountIndex, API_KEY_INDEX, pubKey)));
+        _exec(safe, address(l1CoreMessaging), 0, abi.encodeCall(IL1CoreMessaging.changePubKey, (accountIndex, API_KEY_INDEX, pubKey)));
 
         emit KeyRegistrationRequested(safe, accountIndex, pubKey);
     }
 
     /// @inheritdoc ITradingSafeLighterModule
-    function deposit(address safe, uint256 amount, uint256 deadline, address[] calldata signers, bytes[] calldata signatures) external whenNotPaused onlyEtherFiSafe(safe) {
+    function deposit(address safe, uint16 assetIndex, uint8 routeType, uint256 amount, uint256 deadline, address[] calldata signers, bytes[] calldata signatures) external whenNotPaused(Action.Deposit) onlyEtherFiSafe(safe) {
         if (amount == 0) revert InvalidAmount();
-        _verifySignatures(safe, DEPOSIT_SIG, bytes32(amount), deadline, signers, signatures);
+        _verifySignatures(safe, DEPOSIT_SIG, _depositHash(safe, assetIndex, routeType, amount), deadline, signers, signatures);
 
-        uint256 balanceBefore = IERC20(usdc).balanceOf(safe);
-        if (balanceBefore < amount) revert InsufficientBalance();
+        bytes memory depositCall = abi.encodeCall(IZkLighter.deposit, (safe, assetIndex, routeType, amount));
+        if (assetIndex == NATIVE_ASSET_INDEX) {
+            _depositNative(safe, amount, depositCall);
+        } else {
+            _depositToken(safe, assetIndex, amount, depositCall);
+        }
 
-        address[] memory to = new address[](4);
-        uint256[] memory values = new uint256[](4);
-        bytes[] memory data = new bytes[](4);
-
-        to[0] = usdc;
-        data[0] = abi.encodeCall(IERC20.approve, (address(zkLighter), 0));
-        to[1] = usdc;
-        data[1] = abi.encodeCall(IERC20.approve, (address(zkLighter), amount));
-        to[2] = address(zkLighter);
-        data[2] = abi.encodeCall(IZkLighter.deposit, (safe, USDC_ASSET_INDEX, ROUTE_PERPS, amount));
-        to[3] = usdc;
-        data[3] = abi.encodeCall(IERC20.approve, (address(zkLighter), 0));
-
-        IEtherFiSafe(safe).execTransactionFromModule(to, values, data);
-
-        if (balanceBefore - IERC20(usdc).balanceOf(safe) != amount) revert DepositTransferFailed();
-
-        emit Deposited(safe, amount);
+        emit Deposited(safe, assetIndex, routeType, amount);
     }
 
     /// @inheritdoc ITradingSafeLighterModule
-    function forceWithdraw(address safe, uint64 baseAmount, uint256 deadline, address[] calldata signers, bytes[] calldata signatures) external onlyEtherFiSafe(safe) {
-        if (baseAmount == 0) revert InvalidAmount();
-        uint48 accountIndex = _accountIndex(safe);
-        _verifySignatures(safe, FORCE_WITHDRAW_SIG, bytes32(uint256(baseAmount)), deadline, signers, signatures);
+    function forceWithdraw(address safe, uint48 accountIndex, uint16 assetIndex, uint8 routeType, uint256 amount, uint256 deadline, address[] calldata signers, bytes[] calldata signatures) external onlyEtherFiSafe(safe) {
+        _checkAccountIndex(safe, accountIndex);
+        _verifySignatures(safe, FORCE_WITHDRAW_SIG, keccak256(abi.encode(accountIndex, assetIndex, routeType, amount)), deadline, signers, signatures);
 
-        _exec(safe, address(l1CoreMessaging), abi.encodeCall(IL1CoreMessaging.withdraw, (accountIndex, USDC_ASSET_INDEX, ROUTE_PERPS, baseAmount)));
+        uint64 baseAmount = _toTicks(assetIndex, amount);
+        _exec(safe, address(l1CoreMessaging), 0, abi.encodeCall(IL1CoreMessaging.withdraw, (accountIndex, assetIndex, routeType, baseAmount)));
 
-        emit WithdrawRequested(safe, accountIndex, baseAmount);
+        emit WithdrawRequested(safe, accountIndex, assetIndex, routeType, amount);
+    }
+
+    /// @inheritdoc ITradingSafeLighterModule
+    function forceBurnShares(address safe, uint48 accountIndex, uint48 publicPoolIndex, uint64 shareAmount, uint256 deadline, address[] calldata signers, bytes[] calldata signatures) external onlyEtherFiSafe(safe) {
+        if (shareAmount == 0) revert InvalidAmount();
+        _checkAccountIndex(safe, accountIndex);
+        bytes32 requestHash = keccak256(abi.encode(accountIndex, publicPoolIndex, shareAmount));
+        _verifySignatures(safe, FORCE_BURN_SHARES_SIG, requestHash, deadline, signers, signatures);
+
+        _exec(safe, address(l1CoreMessaging), 0, abi.encodeCall(IL1CoreMessaging.burnShares, (accountIndex, publicPoolIndex, shareAmount)));
+
+        emit BurnSharesRequested(safe, accountIndex, publicPoolIndex, shareAmount);
     }
 
     /// @inheritdoc ITradingSafeLighterModule
     function emergencyRevoke(address safe) external onlyEtherFiSafe(safe) {
         if (!_roleRegistry().hasRole(TRADING_SAFE_LIGHTER_REVOKE_ROLE, msg.sender)) revert OnlyRevokeRole();
-        uint48 accountIndex = _accountIndex(safe);
+
+        // Raised even when there is no Lighter account yet, so anything signed so far cannot
+        // register a key once the account opens.
         uint256 epoch = ++keyEpoch[safe];
+        uint48 accountIndex = zkLighter.addressToAccountIndex(safe);
+        emit KeyRevocationRequested(safe, accountIndex, epoch);
+        if (accountIndex == 0) return;
 
         address[] memory to = new address[](2);
         uint256[] memory values = new uint256[](2);
@@ -152,20 +167,66 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase, Paus
         data[1] = abi.encodeCall(IL1CoreMessaging.cancelAllOrders, (accountIndex));
 
         IEtherFiSafe(safe).execTransactionFromModule(to, values, data);
-
-        emit KeyRevocationRequested(safe, accountIndex, epoch);
     }
 
-    /// @notice Pause key registration and deposits. PAUSER role only.
-    function pause() external {
+    /// @notice Pause deposits or key registration. PAUSER role only.
+    function pause(Action action) external {
         _roleRegistry().onlyPauser(msg.sender);
-        _pause();
+        paused[action] = true;
+        emit Paused(action);
     }
 
-    /// @notice Unpause key registration and deposits. UNPAUSER role only.
-    function unpause() external {
+    /// @notice Unpause deposits or key registration. UNPAUSER role only.
+    function unpause(Action action) external {
         _roleRegistry().onlyUnpauser(msg.sender);
-        _unpause();
+        paused[action] = false;
+        emit Unpaused(action);
+    }
+
+    function _depositHash(address safe, uint16 assetIndex, uint8 routeType, uint256 amount) private view returns (bytes32) {
+        return keccak256(abi.encode(assetIndex, routeType, amount, keyEpoch[safe]));
+    }
+
+    function _depositNative(address safe, uint256 amount, bytes memory depositCall) private {
+        uint256 balanceBefore = safe.balance;
+        if (balanceBefore < amount) revert InsufficientBalance();
+
+        _exec(safe, address(zkLighter), amount, depositCall);
+
+        if (balanceBefore - safe.balance != amount) revert DepositTransferFailed();
+    }
+
+    function _depositToken(address safe, uint16 assetIndex, uint256 amount, bytes memory depositCall) private {
+        (address token,,,,,) = zkLighter.assetConfigs(assetIndex);
+        if (token == address(0)) revert InvalidAsset();
+
+        uint256 balanceBefore = IERC20(token).balanceOf(safe);
+        if (balanceBefore < amount) revert InsufficientBalance();
+
+        address[] memory to = new address[](4);
+        uint256[] memory values = new uint256[](4);
+        bytes[] memory data = new bytes[](4);
+
+        to[0] = token;
+        data[0] = abi.encodeCall(IERC20.approve, (address(zkLighter), 0));
+        to[1] = token;
+        data[1] = abi.encodeCall(IERC20.approve, (address(zkLighter), amount));
+        to[2] = address(zkLighter);
+        data[2] = depositCall;
+        to[3] = token;
+        data[3] = abi.encodeCall(IERC20.approve, (address(zkLighter), 0));
+
+        IEtherFiSafe(safe).execTransactionFromModule(to, values, data);
+
+        if (balanceBefore - IERC20(token).balanceOf(safe) != amount) revert DepositTransferFailed();
+    }
+
+    /// @dev Lighter's withdraw takes the amount in the asset's ticks; owners sign token units.
+    function _toTicks(uint16 assetIndex, uint256 amount) private view returns (uint64) {
+        (,,, uint128 tickSize,,) = zkLighter.assetConfigs(assetIndex);
+        if (tickSize == 0) revert InvalidAsset();
+        if (amount == 0 || amount % tickSize != 0) revert InvalidAmount();
+        return (amount / tickSize).toUint64();
     }
 
     /// @dev Lighter's own key checks: not all zeros, and each of the five little-endian 8-byte limbs
@@ -183,19 +244,25 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase, Paus
         if (!nonZero) revert InvalidConfiguration();
     }
 
-    /// @dev Read from Lighter rather than taken as input: Lighter does not check that an account
-    ///      index passed to it belongs to the caller.
-    function _accountIndex(address safe) private view returns (uint48) {
+    function _masterAccountIndex(address safe) private view returns (uint48) {
         uint48 accountIndex = zkLighter.addressToAccountIndex(safe);
         if (accountIndex == 0) revert NoLighterAccount();
         return accountIndex;
     }
 
-    function _exec(address safe, address target, bytes memory callData) private {
+    /// @dev A master-range index must be the safe's own. Sub-account ownership is not readable on
+    ///      Ethereum; Lighter drops a request that names a sub-account of another master.
+    function _checkAccountIndex(address safe, uint48 accountIndex) private view {
+        uint48 master = _masterAccountIndex(safe);
+        if (accountIndex <= MAX_MASTER_ACCOUNT_INDEX && accountIndex != master) revert InvalidAccountIndex();
+    }
+
+    function _exec(address safe, address target, uint256 value, bytes memory callData) private {
         address[] memory to = new address[](1);
         uint256[] memory values = new uint256[](1);
         bytes[] memory data = new bytes[](1);
         to[0] = target;
+        values[0] = value;
         data[0] = callData;
         IEtherFiSafe(safe).execTransactionFromModule(to, values, data);
     }
