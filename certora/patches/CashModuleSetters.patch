@@ -10,4 +10,4 @@ index 1194385..f02ab8c 100644
 +import { EnumerableSet as EnumerableSetLib } from "@openzeppelin/contracts/utils/structs/EnumerableSet.sol";
  
  import { ICashEventEmitter } from "../../interfaces/ICashEventEmitter.sol";
- import { BinSponsor, Mode, SafeCashConfig, SafeData, SafeTiers, WithdrawalRequest } from "../../interfaces/ICashModule.sol";
+ import { Mode, SafeCashConfig, SafeData, SafeTiers, WithdrawalRequest } from "../../interfaces/ICashModule.sol";

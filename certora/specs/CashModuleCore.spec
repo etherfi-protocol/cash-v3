@@ -19,7 +19,7 @@ rule p02() {
     address spender;
     address referrer;
     bytes32 txId;
-    CashModuleCore.BinSponsor binSponsor;
+    uint8 binSponsor;
     CashModuleCore.Cashback[] cashbacks;
     address[] tokens;
     uint256[] amountsInUsd;
