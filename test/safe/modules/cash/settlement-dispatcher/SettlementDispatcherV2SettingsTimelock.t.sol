@@ -16,10 +16,11 @@ import { UpgradeableProxy } from "../../../../../src/utils/UpgradeableProxy.sol"
  * @notice Access control for the SettlementDispatcherV2 admin functions across every bin sponsor.
  * @dev Every dispatcher starts with useSettlementDispatcherTimelock false. setUp has the upgrade timelock (the
  *      role registry owner) set it to true on Rain and Reap, matching the planned rollout. Where it is true,
- *      withdrawFunds, setSettlementRecipients, setDestinationData and setRefundTransferAllowed require
+ *      setSettlementRecipients, setDestinationData, setCCTPConfig and setRefundTransferAllowed require
  *      SETTLEMENT_DISPATCHER_TIMELOCK_ROLE and revert `Unauthorized` for anyone else, including ADMIN_TIMELOCK_ROLE
  *      holders. Every other admin function stays on ADMIN_TIMELOCK_ROLE. Where it is false (PIX, CardOrder and
- *      Corporate here), every admin function stays on ADMIN_TIMELOCK_ROLE.
+ *      Corporate here), every admin function stays on ADMIN_TIMELOCK_ROLE. On every dispatcher, withdrawFunds and
+ *      setUseSettlementDispatcherTimelock are callable only by the role registry owner.
  */
 contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
     enum AdminFn {
@@ -121,15 +122,15 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
         assertEq(d.settingsTimelockRole(), SETTINGS_TIMELOCK_ROLE);
     }
 
-    function test_setUseSettlementDispatcherTimelock_onlyUpgradeTimelock() public {
+    function test_setUseSettlementDispatcherTimelock_onlyRoleRegistryOwner() public {
         address[3] memory callers = [adminTimelock, settingsTimelock, randomCaller];
         for (uint256 i = 0; i < callers.length; i++) {
             vm.prank(callers[i]);
-            vm.expectRevert(RoleRegistry.OnlyUpgrader.selector);
+            vm.expectRevert(UpgradeableProxy.OnlyRoleRegistryOwner.selector);
             dispatchers[BinSponsor.Rain].setUseSettlementDispatcherTimelock(false);
 
             vm.prank(callers[i]);
-            vm.expectRevert(RoleRegistry.OnlyUpgrader.selector);
+            vm.expectRevert(UpgradeableProxy.OnlyRoleRegistryOwner.selector);
             dispatchers[BinSponsor.PIX].setUseSettlementDispatcherTimelock(true);
         }
         assertTrue(dispatchers[BinSponsor.Rain].useSettlementDispatcherTimelock());
@@ -141,7 +142,7 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
         dispatchers[BinSponsor.Rain].setUseSettlementDispatcherTimelock(false);
 
         assertEq(dispatchers[BinSponsor.Rain].settingsTimelockRole(), ADMIN_TIMELOCK_ROLE);
-        _assertAdminTimelockOnly(BinSponsor.Rain, AdminFn.WithdrawFunds);
+        _assertAdminTimelockOnly(BinSponsor.Rain, AdminFn.SetCCTPConfig);
         _assertAdminTimelockOnly(BinSponsor.Rain, AdminFn.SetRefundTransferAllowed);
     }
 
@@ -150,8 +151,8 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
         dispatchers[BinSponsor.Corporate].setUseSettlementDispatcherTimelock(true);
 
         SettlementDispatcherV2 d = dispatchers[BinSponsor.Corporate];
-        _expectRevertAs(d, AdminFn.WithdrawFunds, adminTimelock, abi.encodeWithSelector(UpgradeableProxy.Unauthorized.selector));
-        _expectSuccessAs(d, AdminFn.WithdrawFunds, settingsTimelock);
+        _expectRevertAs(d, AdminFn.SetCCTPConfig, adminTimelock, abi.encodeWithSelector(UpgradeableProxy.Unauthorized.selector));
+        _expectSuccessAs(d, AdminFn.SetCCTPConfig, settingsTimelock);
         _assertAdminTimelockOnly(BinSponsor.Corporate, AdminFn.SetRefundWallet);
     }
 
@@ -169,16 +170,16 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
     //          RAIN AND REAP: SETTINGS TIMELOCK FUNCTIONS
     // ═══════════════════════════════════════════════════════════════
 
-    function test_withdrawFunds_onRainAndReap_onlySettingsTimelock() public {
-        _assertSettingsTimelockOnly(AdminFn.WithdrawFunds);
-    }
-
     function test_setSettlementRecipients_onRainAndReap_onlySettingsTimelock() public {
         _assertSettingsTimelockOnly(AdminFn.SetSettlementRecipients);
     }
 
     function test_setDestinationData_onRainAndReap_onlySettingsTimelock() public {
         _assertSettingsTimelockOnly(AdminFn.SetDestinationData);
+    }
+
+    function test_setCCTPConfig_onRainAndReap_onlySettingsTimelock() public {
+        _assertSettingsTimelockOnly(AdminFn.SetCCTPConfig);
     }
 
     function test_setRefundTransferAllowed_onRainAndReap_onlySettingsTimelock() public {
@@ -191,10 +192,6 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
 
     function test_setRefundWallet_onRainAndReap_onlyAdminTimelock() public {
         _assertAdminTimelockOnlyOnRainAndReap(AdminFn.SetRefundWallet);
-    }
-
-    function test_setCCTPConfig_onRainAndReap_onlyAdminTimelock() public {
-        _assertAdminTimelockOnlyOnRainAndReap(AdminFn.SetCCTPConfig);
     }
 
     function test_setFraxConfig_onRainAndReap_onlyAdminTimelock() public {
@@ -212,10 +209,6 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
     // ═══════════════════════════════════════════════════════════════
     //          PIX, CARD ORDER AND CORPORATE: EVERY ADMIN FUNCTION
     // ═══════════════════════════════════════════════════════════════
-
-    function test_withdrawFunds_onPixCardOrderAndCorporate_onlyAdminTimelock() public {
-        _assertAdminTimelockOnlyOnOtherSponsors(AdminFn.WithdrawFunds);
-    }
 
     function test_setSettlementRecipients_onPixCardOrderAndCorporate_onlyAdminTimelock() public {
         _assertAdminTimelockOnlyOnOtherSponsors(AdminFn.SetSettlementRecipients);
@@ -247,6 +240,23 @@ contract SettlementDispatcherV2SettingsTimelockTest is Test, Constants {
 
     function test_setRefundTransferAllowed_onPixCardOrderAndCorporate_onlyAdminTimelock() public {
         _assertAdminTimelockOnlyOnOtherSponsors(AdminFn.SetRefundTransferAllowed);
+    }
+
+    // ═══════════════════════════════════════════════════════════════
+    //          EVERY DISPATCHER: ROLE REGISTRY OWNER FUNCTIONS
+    // ═══════════════════════════════════════════════════════════════
+
+    function test_withdrawFunds_onEverySponsor_onlyRoleRegistryOwner() public {
+        uint8[5] memory sponsors = [BinSponsor.Rain, BinSponsor.Reap, BinSponsor.PIX, BinSponsor.CardOrder, BinSponsor.Corporate];
+        bytes memory err = abi.encodeWithSelector(UpgradeableProxy.OnlyRoleRegistryOwner.selector);
+        for (uint256 i = 0; i < sponsors.length; i++) {
+            SettlementDispatcherV2 d = dispatchers[sponsors[i]];
+
+            _expectRevertAs(d, AdminFn.WithdrawFunds, adminTimelock, err);
+            _expectRevertAs(d, AdminFn.WithdrawFunds, settingsTimelock, err);
+            _expectRevertAs(d, AdminFn.WithdrawFunds, randomCaller, err);
+            _expectSuccessAs(d, AdminFn.WithdrawFunds, owner);
+        }
     }
 
     // ═══════════════════════════════════════════════════════════════

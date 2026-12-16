@@ -10,7 +10,6 @@ import { IBoringOnChainQueue } from "../interfaces/IBoringOnChainQueue.sol";
 import { IOFT, MessagingFee, MessagingReceipt, OFTReceipt, SendParam } from "../interfaces/IOFT.sol";
 import { IL2StandardBridge } from "../interfaces/IL2StandardBridge.sol";
 import { IFraxCustodian } from "../interfaces/IFraxCustodian.sol";
-import { IFraxRemoteHop } from "../interfaces/IFraxRemoteHop.sol";
 import { IMidasVault } from "../interfaces/IMidasVault.sol";
 import { ICCTPTokenMessenger } from "../interfaces/ICCTPTokenMessenger.sol";
 import { UpgradeableProxy } from "../utils/UpgradeableProxy.sol";
@@ -54,7 +53,7 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     bytes32 public constant SETTLEMENT_DISPATCHER_BRIDGER_ROLE = keccak256("SETTLEMENT_DISPATCHER_BRIDGER_ROLE");
 
     /**
-     * @notice Role identifier for the timelock that controls withdrawals, settlement routing and the refund transfer allowlist
+     * @notice Role identifier for the timelock that controls settlement routing, CCTP config and the refund transfer allowlist
      *         on dispatchers where useSettlementDispatcherTimelock is true
      * @dev Required instead of ADMIN_TIMELOCK_ROLE by functions guarded with onlySettingsTimelock when useSettlementDispatcherTimelock is true
      */
@@ -64,11 +63,6 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
      * @notice Address of the OP Stack L2 Standard Bridge
      */
     address public constant L2_STANDARD_BRIDGE = 0x4200000000000000000000000000000000000010;
-
-    /**
-     * @notice LayerZero Ethereum endpoint ID
-     */
-    uint32 public constant ETHEREUM_EID = 30_101;
 
     /**
      * @notice Dust threshold for LayerZero OFT decimal conversion (1e12)
@@ -227,13 +221,6 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     event FraxRedeemed(uint256 amount, uint256 amountOut);
 
     /**
-     * @notice Emitted when Frax USD is redeemed asynchronously via RemoteHop
-     * @param amount Amount of Frax USD sent cross-chain
-     * @param recipient Recipient address on Ethereum
-     */
-    event FraxAsyncRedeemed(uint256 amount, address indexed recipient);
-
-    /**
      * @notice Emitted when Midas redemption vault is set for a token
      * @param midasToken Midas token address
      * @param redemptionVault Redemption vault address
@@ -345,11 +332,6 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     error FraxConfigNotSet();
 
     /**
-     * @notice Thrown when native fee is insufficient for LayerZero bridging
-     */
-    error InsufficientNativeFee();
-
-    /**
      * @notice Thrown when amount contains dust (not a multiple of DUST_THRESHOLD)
      */
     error AmountContainsDust();
@@ -433,13 +415,11 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Switches onlySettingsTimelock functions between SETTLEMENT_DISPATCHER_TIMELOCK_ROLE and ADMIN_TIMELOCK_ROLE
-     * @dev Only callable by the upgrade timelock (the role registry owner), so neither settings timelock can change which one applies.
-     *      The upgrade timelock can set it in the same call as the upgrade through upgradeToAndCall.
+     * @dev Only callable by the role registry owner
      * @param enabled True to require SETTLEMENT_DISPATCHER_TIMELOCK_ROLE, false to require ADMIN_TIMELOCK_ROLE
-     * @custom:throws OnlyUpgrader If msg.sender is not the role registry owner
+     * @custom:throws OnlyRoleRegistryOwner If msg.sender is not the role registry owner
      */
-    function setUseSettlementDispatcherTimelock(bool enabled) external {
-        roleRegistry().onlyUpgrader(msg.sender);
+    function setUseSettlementDispatcherTimelock(bool enabled) external onlyRoleRegistryOwner {
         _getSettlementDispatcherV2Storage().useSettlementDispatcherTimelock = enabled;
         emit UseSettlementDispatcherTimelockSet(enabled);
     }
@@ -659,49 +639,6 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     }
 
     /**
-     * @notice Quotes the LayerZero bridging fee for an async Frax redemption
-     * @param amount Amount of Frax USD to bridge
-     * @return fee MessagingFee struct with native and lzToken fees
-     * @custom:throws FraxConfigNotSet If fraxRemoteHop or fraxAsyncRedeemRecipient is not set
-     */
-    function quoteAsyncFraxRedeem(uint256 amount) external view returns (MessagingFee memory fee) {
-        SettlementDispatcherV2Storage storage $ = _getSettlementDispatcherV2Storage();
-        if ($.fraxRemoteHop == address(0) || $.fraxAsyncRedeemRecipient == address(0)) revert FraxConfigNotSet();
-        bytes32 _to = bytes32(uint256(uint160($.fraxAsyncRedeemRecipient)));
-        return IFraxRemoteHop($.fraxRemoteHop).quote($.fraxUsd, ETHEREUM_EID, _to, amount);
-    }
-
-    /**
-     * @notice Redeems Frax USD asynchronously by bridging cross-chain to Ethereum via RemoteHop (LayerZero OFT)
-     * @dev Only callable by addresses with SETTLEMENT_DISPATCHER_BRIDGER_ROLE. Requires ETH for LayerZero fees.
-     * @param amount Amount of Frax USD to bridge (must be a multiple of DUST_THRESHOLD)
-     * @custom:throws FraxConfigNotSet If fraxUsd, fraxRemoteHop, or fraxAsyncRedeemRecipient is not set
-     * @custom:throws InvalidValue If amount is zero
-     * @custom:throws AmountContainsDust If amount is not a multiple of DUST_THRESHOLD
-     * @custom:throws InsufficientBalance If dispatcher balance of Frax USD is less than amount
-     * @custom:throws InsufficientNativeFee If contract ETH balance is less than the LayerZero fee
-     */
-    function redeemFraxAsync(uint256 amount) external payable nonReentrant whenNotPaused onlyRole(SETTLEMENT_DISPATCHER_BRIDGER_ROLE) {
-        SettlementDispatcherV2Storage storage $ = _getSettlementDispatcherV2Storage();
-        address _fraxUsd = $.fraxUsd;
-        address _fraxRemoteHop = $.fraxRemoteHop;
-        address _recipient = $.fraxAsyncRedeemRecipient;
-        if (_fraxUsd == address(0) || _fraxRemoteHop == address(0) || _recipient == address(0)) revert FraxConfigNotSet();
-        if (amount == 0) revert InvalidValue();
-        if (amount % DUST_THRESHOLD != 0) revert AmountContainsDust();
-        if (IERC20(_fraxUsd).balanceOf(address(this)) < amount) revert InsufficientBalance();
-
-        bytes32 _to = bytes32(uint256(uint160(_recipient)));
-        MessagingFee memory fee = IFraxRemoteHop(_fraxRemoteHop).quote(_fraxUsd, ETHEREUM_EID, _to, amount);
-        if (address(this).balance < fee.nativeFee) revert InsufficientNativeFee();
-
-        IERC20(_fraxUsd).forceApprove(_fraxRemoteHop, amount);
-        IFraxRemoteHop(_fraxRemoteHop).sendOFT{ value: fee.nativeFee }(_fraxUsd, ETHEREUM_EID, _to, amount);
-
-        emit FraxAsyncRedeemed(amount, _recipient);
-    }
-
-    /**
      * @notice Requests redemption of a Midas token (e.g. Liquid Reserve) held by the dispatcher into an asset (e.g. USDC) via the Midas redemption vault.
      * The vault will send the asset to this contract once the redemption is processed.
      * @dev Only callable by addresses with SETTLEMENT_DISPATCHER_BRIDGER_ROLE. Uses redeemRequest; funds are sent to this contract when the vault processes the request.
@@ -882,15 +819,16 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Withdraws tokens or ETH from the contract
-     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
+     * @dev Only callable by the role registry owner
      * @param token Address of the token to withdraw (0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE, Constants.ETH, for native ETH)
      * @param recipient Address to receive the withdrawn funds
      * @param amount Amount to withdraw (0 to withdraw all)
      * @custom:throws InvalidValue If recipient is address(0)
      * @custom:throws CannotWithdrawZeroAmount If attempting to withdraw zero tokens or ETH
      * @custom:throws WithdrawFundsFailed If ETH transfer fails
+     * @custom:throws OnlyRoleRegistryOwner If msg.sender is not the role registry owner
      */
-    function withdrawFunds(address token, address recipient, uint256 amount) external nonReentrant onlySettingsTimelock {
+    function withdrawFunds(address token, address recipient, uint256 amount) external nonReentrant onlyRoleRegistryOwner {
         if (recipient == address(0)) revert InvalidValue();
         amount = _withdrawFunds(token, recipient, amount);
         emit FundsWithdrawn(token, amount, recipient);
@@ -991,13 +929,13 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Sets CCTP configuration for cross-chain USDC bridging
-     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE)
+     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
      * @param _tokenMessenger Address of the CCTP TokenMessenger contract
      * @param _destinationDomain CCTP destination domain (e.g. 0 for Ethereum)
      * @param _maxFee Maximum fee in burn token units (0 for standard transfer)
      * @param _minFinalityThreshold Minimum finality threshold for attestation
      */
-    function setCCTPConfig(address _tokenMessenger, uint32 _destinationDomain, uint256 _maxFee, uint32 _minFinalityThreshold) external onlyAdminTimelock {
+    function setCCTPConfig(address _tokenMessenger, uint32 _destinationDomain, uint256 _maxFee, uint32 _minFinalityThreshold) external onlySettingsTimelock {
         if (_tokenMessenger == address(0)) revert InvalidValue();
         SettlementDispatcherV2Storage storage $ = _getSettlementDispatcherV2Storage();
         $.cctpTokenMessenger = _tokenMessenger;
