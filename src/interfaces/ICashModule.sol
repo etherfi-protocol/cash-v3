@@ -382,6 +382,12 @@ interface ICashModule {
     function markUsesLendGateway(address safe) external;
 
     /**
+     * @notice Opts a safe out of lend with no delay (DebtManager only, during migration without supply)
+     * @param safe Address of the EtherFi Safe
+     */
+    function markLendOptedOut(address safe) external;
+
+    /**
      * @notice Gets the debt manager contract
      * @return IDebtManager instance
      */

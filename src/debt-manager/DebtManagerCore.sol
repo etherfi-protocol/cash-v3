@@ -29,6 +29,13 @@ contract DebtManagerCore is DebtManagerStorageContract {
     ///      Mirrors CashLendLib's resupply buffer.
     uint256 private constant MIGRATION_REBORROW_BUFFER_BPS = 10;
 
+    /// @dev Legacy debt at or below this USD amount (6 decimals, so $0.01) is written off at migration instead
+    ///      of being re-borrowed on Aave. Re-borrowing a few wei needs collateral on Aave to back it (a Safe with
+    ///      none reverts PositionExceedsLendGatewayLtv) and leaves an Aave debt that blocks a later lend opt-out,
+    ///      while `repay` cannot clear it either (its normalized amount floors to zero). DebtManager absorbs the
+    ///      shortfall, at most a cent per Safe.
+    uint256 public constant MIGRATION_DUST_DEBT_USD = 1e4;
+
     /**
      * @dev Constructor that initializes the base DebtManagerStorageContract
      * @param dataProvider Address of the EtherFi data provider
@@ -692,7 +699,6 @@ contract DebtManagerCore is DebtManagerStorageContract {
     function migrateToLendGateway(address safe) external whenNotPaused nonReentrant onlyRole(ETHER_FI_WALLET_ROLE) {
         _onlyEtherFiSafe(safe);
         _onlyLegacySafe(safe);
-        DebtManagerStorage storage $ = _getDebtManagerStorage();
 
         // Single source of truth: the gateway lives on CashModule (this contract already reaches it for the
         // settlement dispatcher), so migration reads it from there rather than keeping its own copy.
@@ -704,27 +710,32 @@ contract DebtManagerCore is DebtManagerStorageContract {
         //    so a batch runner can call this over every legacy Safe without special-casing debt. Migration is
         //    exactly-once: a repeat call reverts on the engine flag above (a silent re-run would sweep new
         //    loose balances into Aave and re-emit the migration event), so the runner skips migrated Safes.
+        //    Debt at or below MIGRATION_DUST_DEBT_USD is written off rather than re-borrowed.
         (TokenData[] memory borrowings, uint256 totalDebtUsd) = borrowingOf(safe);
         uint256 bLen = borrowings.length;
+        bool reborrow = totalDebtUsd > MIGRATION_DUST_DEBT_USD;
 
         // A safe that opted out of lend has no Aave position by choice: skip the supply below and just mark it
         // migrated (freezing legacy borrow/repay). It should be debt-free (opting out of lend requires zero borrows),
         // but it can still call DebtManager.borrow directly afterward, so reject an opted-out safe with debt rather
-        // than let the gateway borrow/supply revert opaquely.
+        // than let the gateway borrow/supply revert opaquely. Dust debt is written off, so it does not block.
         bool lendOptedOut = cashModule.isLendOptedOut(safe);
-        if (lendOptedOut && totalDebtUsd != 0) revert LendOptedOutSafeHasDebt();
+        if (lendOptedOut && reborrow) revert LendOptedOutSafeHasDebt();
 
         // 2. Clear the legacy DebtManager debt FIRST (if any), capturing the token amount to re-borrow, and
         //    check Aave can fund it (pool liquidity within the reserve's borrow cap). Clearing first is load-bearing: supplying collateral (step 3)
         //    moves it out of the Safe via execTransactionFromModule, which runs the EtherFiHook's DebtManager
         //    health check — that would revert while the debt is still open. The Aave borrow (step 5) re-funds
         //    the pool; the whole tx reverts on any failure, so the Safe is never left half-migrated nor the pool short.
+        //    Dust debt is cleared the same way but never re-borrowed.
         uint256[] memory debtTokenAmts = new uint256[](bLen);
         for (uint256 i = 0; i < bLen;) {
             if (borrowings[i].amount != 0) {
                 uint256 debtTokenAmt = _clearLegacyDebt(safe, borrowings[i].token);
-                if (_gateway.borrowLiquidity(borrowings[i].token) < debtTokenAmt) revert InsufficientLendGatewayLiquidity(borrowings[i].token);
-                debtTokenAmts[i] = debtTokenAmt;
+                if (reborrow) {
+                    if (_gateway.borrowLiquidity(borrowings[i].token) < debtTokenAmt) revert InsufficientLendGatewayLiquidity(borrowings[i].token);
+                    debtTokenAmts[i] = debtTokenAmt;
+                }
             }
             unchecked {
                 ++i;
@@ -757,8 +768,9 @@ contract DebtManagerCore is DebtManagerStorageContract {
 
         // 4/5. Only when there is debt to re-home: check the supplied collateral (weighted by Aave's LTVs) covers
         //      it — specific error so the runner can route positions that fit DebtManager's params but not Aave's —
-        //      then borrow each debt from Aave into this contract, re-funding the debt cleared in step 2.
-        if (totalDebtUsd != 0) {
+        //      then borrow each debt from Aave into this contract, re-funding the debt cleared in step 2. Dust
+        //      debt was written off in step 2, so there is nothing to re-borrow.
+        if (reborrow) {
             // Gate on the Aave-priced headroom above Aave's raw 1.00 bound, which is exactly what the borrows
             // below enforce (borrow takes no floor). getAccountData's availableBorrowsUsd is PriceProvider
             // display data and would let the typed error disagree with whether the borrow actually fits.
@@ -772,9 +784,44 @@ contract DebtManagerCore is DebtManagerStorageContract {
             }
         }
 
-        $.migratedToLendGateway[safe] = true;
+        _getDebtManagerStorage().migratedToLendGateway[safe] = true;
         // Flip the CashModule routing flag in the same tx, so the freeze latch here and the routing of
         // spend/repay/lens can never disagree about which engine serves the Safe.
+        cashModule.markUsesLendGateway(safe);
+        emit MigratedToLendGateway(safe, totalDebtUsd);
+    }
+
+    /**
+     * @notice Migrates a debt-free Safe to the lend gateway engine without moving its funds: the Safe is marked
+     *         migrated and opted out of lend, so its balances stay in the Safe. The owner can opt back in later
+     *         with toggleLend, after which the keeper's supplyToLend moves the funds to Aave.
+     * @dev For Safes whose owners never agreed to supply to Aave. Debt at or below MIGRATION_DUST_DEBT_USD is
+     *      written off (see migrateToLendGateway); any larger debt reverts, since an opted-out Safe cannot hold
+     *      a gateway borrow. Opting out forces the Safe into Debit mode. Emits MigratedToLendGateway with the
+     *      debt written off, matching the DebtManager Repaid events in the same tx. Only callable by
+     *      ETHER_FI_WALLET_ROLE, exactly once per Safe.
+     * @param safe The Safe to migrate
+     * @custom:throws MigrationWithoutSupplyHasDebt if the Safe's legacy debt exceeds MIGRATION_DUST_DEBT_USD
+     */
+    function migrateToLendGatewayWithoutSupply(address safe) external whenNotPaused nonReentrant onlyRole(ETHER_FI_WALLET_ROLE) {
+        _onlyEtherFiSafe(safe);
+        _onlyLegacySafe(safe);
+
+        ICashModule cashModule = ICashModule(etherFiDataProvider.getCashModule());
+        if (address(cashModule.getLendGateway()) == address(0)) revert GatewayNotSet();
+
+        (TokenData[] memory borrowings, uint256 totalDebtUsd) = borrowingOf(safe);
+        if (totalDebtUsd > MIGRATION_DUST_DEBT_USD) revert MigrationWithoutSupplyHasDebt();
+        for (uint256 i = 0; i < borrowings.length;) {
+            if (borrowings[i].amount != 0) _clearLegacyDebt(safe, borrowings[i].token);
+            unchecked {
+                ++i;
+            }
+        }
+
+        _getDebtManagerStorage().migratedToLendGateway[safe] = true;
+        // Opt out while the Safe is still on the legacy engine, so there is no Aave position to unwind
+        cashModule.markLendOptedOut(safe);
         cashModule.markUsesLendGateway(safe);
         emit MigratedToLendGateway(safe, totalDebtUsd);
     }
