@@ -41,8 +41,8 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase {
     uint48 public constant MAX_MASTER_ACCOUNT_INDEX = 2 ** 47 - 1;
     /// @dev Byte length of a Lighter public key: five 8-byte limbs.
     uint256 private constant PUB_KEY_LENGTH = 40;
-    /// @dev Modulus of the field Lighter's keys are defined over; every limb must be below it.
-    uint64 private constant GOLDILOCKS_MODULUS = 0xffffffff00000001;
+    /// @dev keccak256 of the one revoked key this module accepts at deploy.
+    bytes32 private constant REVOKED_KEY_HASH = 0x51f7fd1f61aa549faf854e44eb955e727ef416c84498c65a9780bf6ea8dd0060;
 
     /// @notice Lighter's collateral contract: deposits, asset configs and the owner-to-account lookup.
     IZkLighter public immutable zkLighter;
@@ -84,9 +84,7 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase {
      * @param _dataProvider EtherFi data provider (resolves the safe factory and role registry).
      */
     constructor(address _zkLighter, address _l1CoreMessaging, bytes memory _revokedPubKey, address _dataProvider) ModuleBase(_dataProvider) {
-        if (_zkLighter == address(0) || _l1CoreMessaging == address(0) || _revokedPubKey.length != PUB_KEY_LENGTH) revert InvalidConfiguration();
-
-        _checkPubKey(_revokedPubKey);
+        if (_zkLighter == address(0) || _l1CoreMessaging == address(0) || keccak256(_revokedPubKey) != REVOKED_KEY_HASH) revert InvalidConfiguration();
 
         zkLighter = IZkLighter(_zkLighter);
         l1CoreMessaging = IL1CoreMessaging(_l1CoreMessaging);
@@ -284,21 +282,6 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase {
         if (tickSize == 0) revert InvalidAsset();
         if (amount == 0 || amount % tickSize != 0) revert InvalidAmount();
         return (amount / tickSize).toUint64();
-    }
-
-    /// @dev Lighter's own key checks: not all zeros, and each of the five little-endian 8-byte limbs
-    ///      below the field modulus. A key failing them would make every revoke revert.
-    function _checkPubKey(bytes memory pubKey) private pure {
-        bool nonZero;
-        for (uint256 i = 0; i < PUB_KEY_LENGTH; i += 8) {
-            uint64 limb;
-            for (uint256 j = 8; j > 0; --j) {
-                limb = (limb << 8) | uint8(pubKey[i + j - 1]);
-            }
-            if (limb >= GOLDILOCKS_MODULUS) revert InvalidConfiguration();
-            if (limb != 0) nonZero = true;
-        }
-        if (!nonZero) revert InvalidConfiguration();
     }
 
     /// @dev The safe's Lighter master account index. Reverts with `NoLighterAccount` when Lighter has

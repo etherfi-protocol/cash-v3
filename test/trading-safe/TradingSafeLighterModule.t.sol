@@ -199,6 +199,10 @@ contract TradingSafeLighterModuleTest is TradingSafeTestBase {
         vm.expectRevert(ITradingSafeLighterModule.InvalidConfiguration.selector);
         new TradingSafeLighterModule(address(zkLighter), address(messaging), new bytes(40), address(dataProvider));
 
+        // Well-formed 40-byte key that is not the revoked key.
+        vm.expectRevert(ITradingSafeLighterModule.InvalidConfiguration.selector);
+        new TradingSafeLighterModule(address(zkLighter), address(messaging), TRADING_KEY, address(dataProvider));
+
         // Second limb is 2^64 - 1, above the field modulus.
         vm.expectRevert(ITradingSafeLighterModule.InvalidConfiguration.selector);
         new TradingSafeLighterModule(address(zkLighter), address(messaging), hex"0102030405060708ffffffffffffffff1112131415161718191a1b1c1d1e1f202122232425262728", address(dataProvider));
