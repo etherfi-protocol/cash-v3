@@ -39,10 +39,14 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase {
     uint8 public constant API_KEY_INDEX = 4;
     /// @notice Highest Lighter master account index; sub-accounts and pools are numbered above it.
     uint48 public constant MAX_MASTER_ACCOUNT_INDEX = 2 ** 47 - 1;
+    /// @dev Byte length of a Lighter public key: five 8-byte limbs.
     uint256 private constant PUB_KEY_LENGTH = 40;
+    /// @dev Modulus of the field Lighter's keys are defined over; every limb must be below it.
     uint64 private constant GOLDILOCKS_MODULUS = 0xffffffff00000001;
 
+    /// @notice Lighter's collateral contract: deposits, asset configs and the owner-to-account lookup.
     IZkLighter public immutable zkLighter;
+    /// @notice Lighter's messaging contract: key changes, order cancels and forced exits.
     IL1CoreMessaging public immutable l1CoreMessaging;
 
     // The unusable key, split because a 40-byte value does not fit one immutable.
@@ -53,13 +57,17 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase {
     ///         one signed for the current epoch cannot be submitted after a revoke.
     mapping(address safe => uint256 epoch) public keyEpoch;
 
+    /// @notice Whether an action is paused. Only deposits and key registration can be.
     mapping(Action action => bool isPaused) public paused;
 
+    /// @dev Per-action tags bound into the signed digest, so a signature for one action cannot be
+    ///      used for another.
     bytes32 private constant REGISTER_KEY_SIG = keccak256("TradingSafeLighterModule.registerKey");
     bytes32 private constant DEPOSIT_SIG = keccak256("TradingSafeLighterModule.deposit");
     bytes32 private constant FORCE_WITHDRAW_SIG = keccak256("TradingSafeLighterModule.forceWithdraw");
     bytes32 private constant FORCE_BURN_SHARES_SIG = keccak256("TradingSafeLighterModule.forceBurnShares");
 
+    /// @dev Reverts with `ActionPaused` while `action` is paused.
     modifier whenNotPaused(Action action) {
         if (paused[action]) revert ActionPaused(action);
         _;
@@ -91,6 +99,7 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase {
         revokedKeyTail = bytes8(tail);
     }
 
+    /// @notice No per-safe setup. Present because `ModuleBase` requires it.
     function setupModule(bytes calldata) external override { }
 
     /// @notice The key `emergencyRevoke` writes into the trading-key slot.
@@ -98,7 +107,14 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase {
         return abi.encodePacked(revokedKeyHead, revokedKeyTail);
     }
 
-    /// @inheritdoc ITradingSafeLighterModule
+    /**
+     * @notice Registers `pubKey` in the trading-key slot of the safe's Lighter master account.
+     * @param safe TradingSafe that owns the Lighter account.
+     * @param pubKey 40-byte Lighter public key.
+     * @param deadline Unix timestamp after which the owner authorization is void.
+     * @param signers Safe owner addresses that signed the authorization.
+     * @param signatures Signatures from `signers` over the registration digest.
+     */
     function registerKey(address safe, bytes calldata pubKey, uint256 deadline, address[] calldata signers, bytes[] calldata signatures) external whenNotPaused(Action.RegisterKey) onlyEtherFiSafe(safe) {
         _verifySignatures(safe, REGISTER_KEY_SIG, keccak256(abi.encode(keccak256(pubKey), keyEpoch[safe])), deadline, signers, signatures);
         uint48 accountIndex = _masterAccountIndex(safe);
@@ -108,7 +124,16 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase {
         emit KeyRegistrationRequested(safe, accountIndex, pubKey);
     }
 
-    /// @inheritdoc ITradingSafeLighterModule
+    /**
+     * @notice Deposits exactly `amount` of a Lighter asset from the safe into its own Lighter account.
+     * @param safe TradingSafe to debit and to credit on Lighter.
+     * @param assetIndex Lighter asset index. Index 1 is ETH.
+     * @param routeType Lighter balance to credit: 0 perps, 1 spot.
+     * @param amount Amount in token units.
+     * @param deadline Unix timestamp after which the owner authorization is void.
+     * @param signers Safe owner addresses that signed the authorization.
+     * @param signatures Signatures from `signers` over the deposit digest.
+     */
     function deposit(address safe, uint16 assetIndex, uint8 routeType, uint256 amount, uint256 deadline, address[] calldata signers, bytes[] calldata signatures) external whenNotPaused(Action.Deposit) onlyEtherFiSafe(safe) {
         if (amount == 0) revert InvalidAmount();
         _verifySignatures(safe, DEPOSIT_SIG, _depositHash(safe, assetIndex, routeType, amount), deadline, signers, signatures);
@@ -123,7 +148,19 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase {
         emit Deposited(safe, assetIndex, routeType, amount);
     }
 
-    /// @inheritdoc ITradingSafeLighterModule
+    /**
+     * @notice Requests a withdrawal from one of the safe's Lighter accounts through Lighter's
+     *         Ethereum contract. Lighter pays withdrawals to the owner of the master account,
+     *         which is the safe.
+     * @param safe TradingSafe that owns the Lighter account.
+     * @param accountIndex The safe's master account or one of its sub-accounts.
+     * @param assetIndex Lighter asset index.
+     * @param routeType Lighter balance to debit: 0 perps, 1 spot.
+     * @param amount Amount in token units; a whole number of the asset's Lighter ticks.
+     * @param deadline Unix timestamp after which the owner authorization is void.
+     * @param signers Safe owner addresses that signed the authorization.
+     * @param signatures Signatures from `signers` over the withdrawal digest.
+     */
     function forceWithdraw(address safe, uint48 accountIndex, uint16 assetIndex, uint8 routeType, uint256 amount, uint256 deadline, address[] calldata signers, bytes[] calldata signatures) external onlyEtherFiSafe(safe) {
         _checkAccountIndex(safe, accountIndex);
         _verifySignatures(safe, FORCE_WITHDRAW_SIG, keccak256(abi.encode(accountIndex, assetIndex, routeType, amount)), deadline, signers, signatures);
@@ -134,7 +171,17 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase {
         emit WithdrawRequested(safe, accountIndex, assetIndex, routeType, amount);
     }
 
-    /// @inheritdoc ITradingSafeLighterModule
+    /**
+     * @notice Requests a burn of public pool shares held by one of the safe's Lighter accounts
+     *         through Lighter's Ethereum contract.
+     * @param safe TradingSafe that owns the Lighter account.
+     * @param accountIndex The safe's master account or one of its sub-accounts.
+     * @param publicPoolIndex Lighter account index of the public pool.
+     * @param shareAmount Number of shares to burn.
+     * @param deadline Unix timestamp after which the owner authorization is void.
+     * @param signers Safe owner addresses that signed the authorization.
+     * @param signatures Signatures from `signers` over the burn digest.
+     */
     function forceBurnShares(address safe, uint48 accountIndex, uint48 publicPoolIndex, uint64 shareAmount, uint256 deadline, address[] calldata signers, bytes[] calldata signatures) external onlyEtherFiSafe(safe) {
         if (shareAmount == 0) revert InvalidAmount();
         _checkAccountIndex(safe, accountIndex);
@@ -146,7 +193,12 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase {
         emit BurnSharesRequested(safe, accountIndex, publicPoolIndex, shareAmount);
     }
 
-    /// @inheritdoc ITradingSafeLighterModule
+    /**
+     * @notice Voids key registrations and deposits signed for the current key epoch, then replaces
+     *         the trading key of the safe's master account with the fixed unusable key and cancels
+     *         its open orders. Sub-accounts hold no key this module can set.
+     * @param safe TradingSafe whose trading key is cut off.
+     */
     function emergencyRevoke(address safe) external onlyEtherFiSafe(safe) {
         if (!_roleRegistry().hasRole(TRADING_SAFE_LIGHTER_REVOKE_ROLE, msg.sender)) revert OnlyRevokeRole();
 
@@ -183,10 +235,13 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase {
         emit Unpaused(action);
     }
 
+    /// @dev The deposit arguments the owners sign, with the current key epoch so a revoke voids them.
     function _depositHash(address safe, uint16 assetIndex, uint8 routeType, uint256 amount) private view returns (bytes32) {
         return keccak256(abi.encode(assetIndex, routeType, amount, keyEpoch[safe]));
     }
 
+    /// @dev Sends `amount` of ETH from the safe with Lighter's deposit call, then checks the safe's
+    ///      balance fell by exactly `amount`.
     function _depositNative(address safe, uint256 amount, bytes memory depositCall) private {
         uint256 balanceBefore = safe.balance;
         if (balanceBefore < amount) revert InsufficientBalance();
@@ -196,6 +251,8 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase {
         if (balanceBefore - safe.balance != amount) revert DepositTransferFailed();
     }
 
+    /// @dev Looks up the token for `assetIndex`, approves Lighter for exactly `amount`, deposits, clears
+    ///      the approval, then checks the safe's balance fell by exactly `amount`.
     function _depositToken(address safe, uint16 assetIndex, uint256 amount, bytes memory depositCall) private {
         (address token,,,,,) = zkLighter.assetConfigs(assetIndex);
         if (token == address(0)) revert InvalidAsset();
@@ -244,6 +301,8 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase {
         if (!nonZero) revert InvalidConfiguration();
     }
 
+    /// @dev The safe's Lighter master account index. Reverts with `NoLighterAccount` when Lighter has
+    ///      none for the safe, which is the case until its first deposit is processed.
     function _masterAccountIndex(address safe) private view returns (uint48) {
         uint48 accountIndex = zkLighter.addressToAccountIndex(safe);
         if (accountIndex == 0) revert NoLighterAccount();
@@ -257,6 +316,7 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase {
         if (accountIndex <= MAX_MASTER_ACCOUNT_INDEX && accountIndex != master) revert InvalidAccountIndex();
     }
 
+    /// @dev Makes the safe call `target` with `value` and `callData`.
     function _exec(address safe, address target, uint256 value, bytes memory callData) private {
         address[] memory to = new address[](1);
         uint256[] memory values = new uint256[](1);
@@ -275,6 +335,7 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase {
         if (!IEtherFiSafe(safe).checkSignatures(digest, signers, signatures)) revert InvalidSignature();
     }
 
+    /// @dev The role registry behind the revoke, pauser and unpauser checks.
     function _roleRegistry() private view returns (IRoleRegistry) {
         return IRoleRegistry(etherFiDataProvider.roleRegistry());
     }

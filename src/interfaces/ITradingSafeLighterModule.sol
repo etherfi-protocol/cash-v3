@@ -45,61 +45,18 @@ interface ITradingSafeLighterModule {
 
     // InvalidSignature() comes from ModuleBase; redeclaring here would collide on inheritance.
 
-    /**
-     * @notice Registers `pubKey` in the trading-key slot of the safe's Lighter master account.
-     * @param safe TradingSafe that owns the Lighter account.
-     * @param pubKey 40-byte Lighter public key.
-     * @param deadline Unix timestamp after which the owner authorization is void.
-     * @param signers Safe owner addresses that signed the authorization.
-     * @param signatures Signatures from `signers` over the registration digest.
-     */
+    /// @notice Registers a trading key on the safe's Lighter master account. Owner-signed.
     function registerKey(address safe, bytes calldata pubKey, uint256 deadline, address[] calldata signers, bytes[] calldata signatures) external;
 
-    /**
-     * @notice Deposits exactly `amount` of a Lighter asset from the safe into its own Lighter account.
-     * @param safe TradingSafe to debit and to credit on Lighter.
-     * @param assetIndex Lighter asset index. Index 1 is ETH.
-     * @param routeType Lighter balance to credit: 0 perps, 1 spot.
-     * @param amount Amount in token units.
-     * @param deadline Unix timestamp after which the owner authorization is void.
-     * @param signers Safe owner addresses that signed the authorization.
-     * @param signatures Signatures from `signers` over the deposit digest.
-     */
+    /// @notice Deposits a Lighter asset from the safe into its own Lighter account. Owner-signed.
     function deposit(address safe, uint16 assetIndex, uint8 routeType, uint256 amount, uint256 deadline, address[] calldata signers, bytes[] calldata signatures) external;
 
-    /**
-     * @notice Requests a withdrawal from one of the safe's Lighter accounts through Lighter's
-     *         Ethereum contract. Lighter pays withdrawals to the owner of the master account,
-     *         which is the safe.
-     * @param safe TradingSafe that owns the Lighter account.
-     * @param accountIndex The safe's master account or one of its sub-accounts.
-     * @param assetIndex Lighter asset index.
-     * @param routeType Lighter balance to debit: 0 perps, 1 spot.
-     * @param amount Amount in token units; a whole number of the asset's Lighter ticks.
-     * @param deadline Unix timestamp after which the owner authorization is void.
-     * @param signers Safe owner addresses that signed the authorization.
-     * @param signatures Signatures from `signers` over the withdrawal digest.
-     */
+    /// @notice Requests a withdrawal from one of the safe's Lighter accounts through Lighter's Ethereum contract. Owner-signed.
     function forceWithdraw(address safe, uint48 accountIndex, uint16 assetIndex, uint8 routeType, uint256 amount, uint256 deadline, address[] calldata signers, bytes[] calldata signatures) external;
 
-    /**
-     * @notice Requests a burn of public pool shares held by one of the safe's Lighter accounts
-     *         through Lighter's Ethereum contract.
-     * @param safe TradingSafe that owns the Lighter account.
-     * @param accountIndex The safe's master account or one of its sub-accounts.
-     * @param publicPoolIndex Lighter account index of the public pool.
-     * @param shareAmount Number of shares to burn.
-     * @param deadline Unix timestamp after which the owner authorization is void.
-     * @param signers Safe owner addresses that signed the authorization.
-     * @param signatures Signatures from `signers` over the burn digest.
-     */
+    /// @notice Requests a public pool share burn through Lighter's Ethereum contract. Owner-signed.
     function forceBurnShares(address safe, uint48 accountIndex, uint48 publicPoolIndex, uint64 shareAmount, uint256 deadline, address[] calldata signers, bytes[] calldata signatures) external;
 
-    /**
-     * @notice Voids key registrations and deposits signed for the current key epoch, then replaces
-     *         the trading key of the safe's master account with the fixed unusable key and cancels
-     *         its open orders. Sub-accounts hold no key this module can set.
-     * @param safe TradingSafe whose trading key is cut off.
-     */
+    /// @notice Cuts off the trading key of the safe's Lighter master account. Revoke role only.
     function emergencyRevoke(address safe) external;
 }
