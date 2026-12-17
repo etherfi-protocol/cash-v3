@@ -32,7 +32,7 @@ import { EtherFiDataProvider } from "../../src/data-provider/EtherFiDataProvider
 import { DebtManagerAdmin } from "../../src/debt-manager/DebtManagerAdmin.sol";
 import { DebtManagerCore } from "../../src/debt-manager/DebtManagerCore.sol";
 import { EtherFiHook } from "../../src/hook/EtherFiHook.sol";
-import { BinSponsor } from "../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../scripts/utils/BinSponsor.sol";
 import { CashEventEmitter } from "../../src/modules/cash/CashEventEmitter.sol";
 import { CashLens } from "../../src/modules/cash/CashLens.sol";
 import { CashModuleCore } from "../../src/modules/cash/CashModuleCore.sol";

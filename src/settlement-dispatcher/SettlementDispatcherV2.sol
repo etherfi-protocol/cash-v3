@@ -7,7 +7,6 @@ import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IER
 import { IStargate, Ticket } from "../interfaces/IStargate.sol";
 import { IEtherFiDataProvider } from "../interfaces/IEtherFiDataProvider.sol";
 import { IBoringOnChainQueue } from "../interfaces/IBoringOnChainQueue.sol";
-import { BinSponsor } from "../interfaces/ICashModule.sol";
 import { IOFT, MessagingFee, MessagingReceipt, OFTReceipt, SendParam } from "../interfaces/IOFT.sol";
 import { IL2StandardBridge } from "../interfaces/IL2StandardBridge.sol";
 import { IFraxCustodian } from "../interfaces/IFraxCustodian.sol";
@@ -73,7 +72,7 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     /**
      * @notice Bin Sponsor for the settlement dispatcher
      */
-    BinSponsor public immutable binSponsor;
+    uint8 public immutable binSponsor;
 
     /**
      * @notice Instance of the EtherFiDataProvider 
@@ -346,7 +345,7 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
      * @dev Cannot be called again after deployment (UUPS pattern)
      */
     /// @custom:oz-upgrades-unsafe-allow constructor
-    constructor(BinSponsor _binSponsor, address _dataProvider) {
+    constructor(uint8 _binSponsor, address _dataProvider) {
         _disableInitializers();
         binSponsor = _binSponsor;
         dataProvider = IEtherFiDataProvider(_dataProvider);

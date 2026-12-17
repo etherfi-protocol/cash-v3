@@ -4,7 +4,8 @@ pragma solidity ^0.8.28;
 import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import { ISpoke } from "aave-v4/spoke/interfaces/ISpoke.sol";
 
-import { BinSponsor, Cashback, ICashModule, Mode } from "../../../../../src/interfaces/ICashModule.sol";
+import { Cashback, ICashModule, Mode } from "../../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../../scripts/utils/BinSponsor.sol";
 import { IPriceProvider } from "../../../../../src/interfaces/IPriceProvider.sol";
 import { CashVerificationLib } from "../../../../../src/libraries/CashVerificationLib.sol";
 import { LendSourcingLib } from "../../../../../src/libraries/LendSourcingLib.sol";

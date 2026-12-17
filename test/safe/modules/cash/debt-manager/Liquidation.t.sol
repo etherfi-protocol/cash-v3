@@ -4,7 +4,8 @@ pragma solidity ^0.8.28;
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import { IDebtManager } from "../../../../../src/interfaces/IDebtManager.sol";
-import { BinSponsor, Cashback } from "../../../../../src/interfaces/ICashModule.sol";
+import { Cashback } from "../../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../../scripts/utils/BinSponsor.sol";
 import { UpgradeableProxy } from "../../../../../src/utils/UpgradeableProxy.sol";
 import { CashEventEmitter, CashModuleTestSetup, Mode } from "../CashModuleTestSetup.t.sol";
 import { PriceProvider } from "../../../../../src/oracle/PriceProvider.sol";

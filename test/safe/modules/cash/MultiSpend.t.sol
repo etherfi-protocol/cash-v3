@@ -7,7 +7,8 @@ import { Test } from "forge-std/Test.sol";
 import { IERC20 } from "@openzeppelin/contracts/interfaces/IERC20.sol";
 
 import { UUPSProxy } from "../../../../src/UUPSProxy.sol";
-import { ICashModule, Mode, BinSponsor, Cashback, CashbackTokens } from "../../../../src/interfaces/ICashModule.sol";
+import { ICashModule, Mode, Cashback, CashbackTokens } from "../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../scripts/utils/BinSponsor.sol";
 import { IDebtManager } from "../../../../src/interfaces/IDebtManager.sol";
 import { SpendingLimitLib } from "../../../../src/libraries/SpendingLimitLib.sol";
 import { CashEventEmitter, CashModuleTestSetup } from "./CashModuleTestSetup.t.sol";

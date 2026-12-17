@@ -6,7 +6,7 @@ import { Test, console } from "forge-std/Test.sol";
 import { UUPSUpgradeable } from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 
 import { UUPSProxy } from "../../src/UUPSProxy.sol";
-import { BinSponsor } from "../../src/settlement-dispatcher/SettlementDispatcher.sol";
+import { BinSponsor } from "../utils/BinSponsor.sol";
 import { SettlementDispatcherV2 } from "../../src/settlement-dispatcher/SettlementDispatcherV2.sol";
 import { CashModuleSetters } from "../../src/modules/cash/CashModuleSetters.sol";
 import { CashModuleCore } from "../../src/modules/cash/CashModuleCore.sol";

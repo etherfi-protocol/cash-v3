@@ -2,7 +2,8 @@
 pragma solidity ^0.8.28;
 
 import { CashEventEmitter, CashModuleTestSetup, IERC20, IDebtManager, ICashModule, Mode } from "../CashModuleTestSetup.t.sol";
-import { BinSponsor, Cashback } from "../../../../../src/interfaces/ICashModule.sol";
+import { Cashback } from "../../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../../scripts/utils/BinSponsor.sol";
 
 contract DebtManagerRepayTest is CashModuleTestSetup {
     uint256 collateralAmount = 0.01 ether;

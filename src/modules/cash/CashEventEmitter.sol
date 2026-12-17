@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import { Mode, SafeTiers, BinSponsor } from "../../interfaces/ICashModule.sol";
+import { Mode, SafeTiers } from "../../interfaces/ICashModule.sol";
 import { SpendingLimit } from "../../libraries/SpendingLimitLib.sol";
 import { UpgradeableProxy } from "../../utils/UpgradeableProxy.sol";
 
@@ -146,7 +146,7 @@ contract CashEventEmitter is UpgradeableProxy {
      * @param totalUsdAmt Total USD value spent
      * @param mode Operational mode in which the spending occurs
      */
-    event Spend(address indexed safe, bytes32 indexed txId, BinSponsor indexed binSponsor, address[] tokens, uint256[] amounts, uint256[] amountInUsd, uint256 totalUsdAmt, Mode mode);
+    event Spend(address indexed safe, bytes32 indexed txId, uint8 indexed binSponsor, address[] tokens, uint256[] amounts, uint256[] amountInUsd, uint256 totalUsdAmt, Mode mode);
 
     /**
      * @notice Emitted when loose collateral is supplied to cover a credit spend's borrowing shortfall
@@ -232,7 +232,7 @@ contract CashEventEmitter is UpgradeableProxy {
      * @param oldDispatcher Address of the old dispatcher for the bin sponsor
      * @param newDispatcher Address of the new dispatcher for the bin sponsor
      */
-    event SettlementDispatcheUpdated(BinSponsor binSponsor, address oldDispatcher, address newDispatcher);
+    event SettlementDispatcheUpdated(uint8 binSponsor, address oldDispatcher, address newDispatcher);
 
     /// @notice Emitted when the gateway is set during the one-time Lend bootstrap
     event LendGatewaySet(address indexed gateway);
@@ -295,7 +295,7 @@ contract CashEventEmitter is UpgradeableProxy {
      * @param oldDispatcher Address of the old dispatcher for the bin sponsor
      * @param newDispatcher Address of the new dispatcher for the bin sponsor
      */
-    function emitSettlementDispatcherUpdated(BinSponsor binSponsor, address oldDispatcher, address newDispatcher) external onlyCashModule {
+    function emitSettlementDispatcherUpdated(uint8 binSponsor, address oldDispatcher, address newDispatcher) external onlyCashModule {
         emit SettlementDispatcheUpdated(binSponsor, oldDispatcher, newDispatcher);
     }
 
@@ -387,7 +387,7 @@ contract CashEventEmitter is UpgradeableProxy {
      * @param totalUsdAmt Total amount in USD
      * @param mode Operational mode
      */
-    function emitSpend(address safe, bytes32 txId, BinSponsor binSponsor, address[] memory tokens, uint256[] memory amounts, uint256[] memory amountsInUsd, uint256 totalUsdAmt, Mode mode) external onlyCashModule {
+    function emitSpend(address safe, bytes32 txId, uint8 binSponsor, address[] memory tokens, uint256[] memory amounts, uint256[] memory amountsInUsd, uint256 totalUsdAmt, Mode mode) external onlyCashModule {
         emit Spend(safe, txId, binSponsor, tokens, amounts, amountsInUsd, totalUsdAmt, mode);
     }
 

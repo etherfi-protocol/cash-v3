@@ -6,7 +6,7 @@ import { IERC20Metadata } from "@openzeppelin/contracts/token/ERC20/extensions/I
 import { EnumerableSetLib } from "solady/utils/EnumerableSetLib.sol";
 
 import { IBridgeModule } from "../../interfaces/IBridgeModule.sol";
-import { BinSponsor, Mode, SafeCashConfig, WithdrawalRequest } from "../../interfaces/ICashModule.sol";
+import { Mode, SafeCashConfig, WithdrawalRequest } from "../../interfaces/ICashModule.sol";
 import { IDebtManager } from "../../interfaces/IDebtManager.sol";
 import { IEtherFiDataProvider } from "../../interfaces/IEtherFiDataProvider.sol";
 import { IEtherFiSafe } from "../../interfaces/IEtherFiSafe.sol";
@@ -81,12 +81,8 @@ library CashLendLib {
      * @return The settlement dispatcher address
      * @custom:throws SettlementDispatcherNotSetForBinSponsor if none is configured for the bin sponsor
      */
-    function settlementDispatcher(CashModuleStorageContract.CashModuleStorage storage $, BinSponsor binSponsor) public view returns (address) {
-        address dispatcher;
-        if (binSponsor == BinSponsor.Rain) dispatcher = $.settlementDispatcherRain;
-        else if (binSponsor == BinSponsor.PIX) dispatcher = $.settlementDispatcherPix;
-        else if (binSponsor == BinSponsor.CardOrder) dispatcher = $.settlementDispatcherCardOrder;
-        else dispatcher = $.settlementDispatcherReap;
+    function settlementDispatcher(CashModuleStorageContract.CashModuleStorage storage $, uint8 binSponsor) public view returns (address) {
+        address dispatcher = $.settlementDispatchers[binSponsor];
 
         if (dispatcher == address(0)) revert SettlementDispatcherNotSetForBinSponsor();
         return dispatcher;
@@ -651,7 +647,7 @@ library CashLendLib {
      * @param amountsInUsd Amount to spend in USD (single-element array)
      * @param totalSpendingInUsd Total spend in USD, for the emitted event
      */
-    function spendCredit(CashModuleStorageContract.CashModuleStorage storage $, IEtherFiDataProvider dataProvider, address safe, bytes32 txId, BinSponsor binSponsor, address[] calldata tokens, uint256[] calldata amountsInUsd, uint256 totalSpendingInUsd) external {
+    function spendCredit(CashModuleStorageContract.CashModuleStorage storage $, IEtherFiDataProvider dataProvider, address safe, bytes32 txId, uint8 binSponsor, address[] calldata tokens, uint256[] calldata amountsInUsd, uint256 totalSpendingInUsd) external {
         // Defense-in-depth: a safe that opted out of lend is forced to Debit and blocked from re-entering
         // Credit, so credit spending must never reach an opted-out safe. Effective check: a matured
         // opt-out blocked from lazy processing by open borrows must still stop borrowing more.
@@ -685,7 +681,7 @@ library CashLendLib {
      * @param amountInUsd The authorized payment amount, in 6-decimal payment USD
      * @return The borrowed token amount sent to the settlement dispatcher
      */
-    function _spendGatewayCredit(CashModuleStorageContract.CashModuleStorage storage $, IEtherFiDataProvider dataProvider, address safe, BinSponsor binSponsor, address token, uint256 amountInUsd) private returns (uint256) {
+    function _spendGatewayCredit(CashModuleStorageContract.CashModuleStorage storage $, IEtherFiDataProvider dataProvider, address safe, uint8 binSponsor, address token, uint256 amountInUsd) private returns (uint256) {
         ILendGateway gateway = $.gateway;
         if (address(gateway) == address(0)) revert LendGatewayNotSet();
         // The drawn token settles the card, so it must be a card-settleable spend asset AND borrowable on Aave
@@ -806,7 +802,7 @@ library CashLendLib {
     /// @dev Legacy credit spend: a DebtManager borrow executed by the safe itself. A blocked borrow means
     ///      the pending withdrawal request holds the balance the borrow needs: the spend wins the competing
     ///      claim (the debit path's rule), so cancel the request and retry.
-    function _spendLegacyCredit(CashModuleStorageContract.CashModuleStorage storage $, IEtherFiDataProvider dataProvider, address safe, BinSponsor binSponsor, address token, uint256 amount) private {
+    function _spendLegacyCredit(CashModuleStorageContract.CashModuleStorage storage $, IEtherFiDataProvider dataProvider, address safe, uint8 binSponsor, address token, uint256 amount) private {
         address[] memory to = new address[](1);
         uint256[] memory values = new uint256[](1);
         bytes[] memory data = new bytes[](1);
@@ -837,7 +833,7 @@ library CashLendLib {
      * @param amountsInUsd Amounts to spend in USD
      * @param totalSpendingInUsd Total spend in USD, for the emitted event
      */
-    function spendDebit(CashModuleStorageContract.CashModuleStorage storage $, IEtherFiDataProvider dataProvider, address safe, bytes32 txId, BinSponsor binSponsor, address[] calldata tokens, uint256[] calldata amountsInUsd, uint256 totalSpendingInUsd) external {
+    function spendDebit(CashModuleStorageContract.CashModuleStorage storage $, IEtherFiDataProvider dataProvider, address safe, bytes32 txId, uint8 binSponsor, address[] calldata tokens, uint256[] calldata amountsInUsd, uint256 totalSpendingInUsd) external {
         if (!_usesLendGateway($, safe)) {
             _spendLegacyDebit($, dataProvider, safe, txId, binSponsor, tokens, amountsInUsd, totalSpendingInUsd);
             return;
@@ -853,7 +849,7 @@ library CashLendLib {
     ///      transfers), reproducing the pre-gateway behavior exactly. Loose tokens are the legacy engine's
     ///      collateral, so if the position is unhealthy after the spend, the pending withdrawal request
     ///      loses the competing claim: cancel it and check again.
-    function _spendLegacyDebit(CashModuleStorageContract.CashModuleStorage storage $, IEtherFiDataProvider dataProvider, address safe, bytes32 txId, BinSponsor binSponsor, address[] calldata tokens, uint256[] calldata amountsInUsd, uint256 totalSpendingInUsd) private {
+    function _spendLegacyDebit(CashModuleStorageContract.CashModuleStorage storage $, IEtherFiDataProvider dataProvider, address safe, bytes32 txId, uint8 binSponsor, address[] calldata tokens, uint256[] calldata amountsInUsd, uint256 totalSpendingInUsd) private {
         DebitSpendState memory s = _sourceLegacyDebits($, safe, tokens, amountsInUsd);
         if (s.cancelWithdrawal) cancelOldWithdrawal($, dataProvider, safe);
         _executeDebits($, safe, settlementDispatcher($, binSponsor), tokens, s.amounts, s.fromLoose);

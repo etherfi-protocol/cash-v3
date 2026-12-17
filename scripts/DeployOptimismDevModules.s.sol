@@ -6,7 +6,7 @@ import {console} from "forge-std/console.sol";
 import { CREATE3 } from "solady/utils/CREATE3.sol";
 
 import { UUPSProxy } from "../src/UUPSProxy.sol";
-import { BinSponsor } from "../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "./utils/BinSponsor.sol";
 import { SettlementDispatcherV2 } from "../src/settlement-dispatcher/SettlementDispatcherV2.sol";
 import { LiquidUSDLiquifierModule } from "../src/modules/etherfi/LiquidUSDLiquifier.sol";
 import { EtherFiLiquidModule } from "../src/modules/etherfi/EtherFiLiquidModule.sol";

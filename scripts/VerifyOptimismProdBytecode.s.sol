@@ -24,7 +24,7 @@ import { DebtManagerInitializer } from "../src/debt-manager/DebtManagerInitializ
 import { SettlementDispatcherV2 } from "../src/settlement-dispatcher/SettlementDispatcherV2.sol";
 import { CashEventEmitter } from "../src/modules/cash/CashEventEmitter.sol";
 import { TopUpDest } from "../src/top-up/TopUpDest.sol";
-import { BinSponsor } from "../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "./utils/BinSponsor.sol";
 
 /// @title Bytecode verification for OP Mainnet prod deployment
 /// @notice Deploys each impl locally with the same constructor args and compares bytecode

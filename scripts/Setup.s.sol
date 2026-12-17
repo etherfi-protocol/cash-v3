@@ -12,7 +12,8 @@ import {EtherFiDataProvider} from "../src/data-provider/EtherFiDataProvider.sol"
 import {EtherFiSafe} from "../src/safe/EtherFiSafe.sol";
 import {EtherFiSafeFactory} from "../src/safe/EtherFiSafeFactory.sol";
 import {EtherFiHook} from "../src/hook/EtherFiHook.sol";
-import {ICashModule, BinSponsor} from "../src/interfaces/ICashModule.sol";
+import { ICashModule } from "../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "./utils/BinSponsor.sol";
 import {AaveV3Module} from "../src/modules/aave-v3/AaveV3Module.sol";
 import {CashLens} from "../src/modules/cash/CashLens.sol";
 import {Utils, ChainConfig} from "./utils/Utils.sol";

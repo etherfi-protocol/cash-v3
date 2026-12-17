@@ -4,7 +4,7 @@ pragma solidity ^0.8.28;
 import { stdJson } from "forge-std/StdJson.sol";
 import { console2 } from "forge-std/console2.sol";
 
-import { BinSponsor } from "../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../utils/BinSponsor.sol";
 import { StargateModule } from "../../src/modules/stargate/StargateModule.sol";
 import { SettlementDispatcherV2 } from "../../src/settlement-dispatcher/SettlementDispatcherV2.sol";
 import { StargateAdapter } from "../../src/top-up/bridge/StargateAdapter.sol";
@@ -88,7 +88,7 @@ contract VerifyStargateTaxiBytecode is EtherFiDeployerHelper, ContractCodeChecke
     }
 
     /// @dev Verifies one deterministic dispatcher implementation and reports its proxy upgrade state.
-    function _verifyDispatcher(string memory deployments, string memory proxyKey, string memory implementationLabel, string memory implementationSalt, BinSponsor sponsor, address dataProvider) internal {
+    function _verifyDispatcher(string memory deployments, string memory proxyKey, string memory implementationLabel, string memory implementationSalt, uint8 sponsor, address dataProvider) internal {
         address proxy = deployments.readAddress(string.concat(".addresses.", proxyKey));
         address implementation = _predictAddress(implementationSalt);
 

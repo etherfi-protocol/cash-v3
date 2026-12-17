@@ -5,7 +5,8 @@ import {stdJson} from "forge-std/StdJson.sol";
 import {Test} from "forge-std/Test.sol";
 import { UUPSUpgradeable } from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 
-import {SettlementDispatcherV2, BinSponsor} from "../../src/settlement-dispatcher/SettlementDispatcherV2.sol";
+import { SettlementDispatcherV2 } from "../../src/settlement-dispatcher/SettlementDispatcherV2.sol";
+import { BinSponsor } from "../utils/BinSponsor.sol";
 import {Utils, ChainConfig} from "../utils/Utils.sol";
 import {GnosisHelpers} from "../utils/GnosisHelpers.sol";
 

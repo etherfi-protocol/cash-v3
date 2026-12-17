@@ -12,7 +12,8 @@ import { EtherFiDataProvider } from "../src/data-provider/EtherFiDataProvider.so
 import { EtherFiSafe } from "../src/safe/EtherFiSafe.sol";
 import { EtherFiSafeFactory } from "../src/safe/EtherFiSafeFactory.sol";
 import { EtherFiHook } from "../src/hook/EtherFiHook.sol";
-import { ICashModule, BinSponsor } from "../src/interfaces/ICashModule.sol";
+import { ICashModule } from "../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "./utils/BinSponsor.sol";
 import { CashLens } from "../src/modules/cash/CashLens.sol";
 import { CashModuleCore } from "../src/modules/cash/CashModuleCore.sol";
 import { IDebtManager } from "../src/interfaces/IDebtManager.sol";

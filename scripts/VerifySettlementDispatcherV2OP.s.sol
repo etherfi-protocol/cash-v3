@@ -12,7 +12,7 @@ import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { RoleRegistry } from "../src/role-registry/RoleRegistry.sol";
 import { IRoleRegistry } from "../src/interfaces/IRoleRegistry.sol";
 import { SettlementDispatcherV2 } from "../src/settlement-dispatcher/SettlementDispatcherV2.sol";
-import { BinSponsor } from "../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "./utils/BinSponsor.sol";
 import { ContractCodeChecker } from "./utils/ContractCodeChecker.sol";
 import { GnosisHelpers } from "./utils/GnosisHelpers.sol";
 import { Utils } from "./utils/Utils.sol";
@@ -263,7 +263,7 @@ contract VerifySettlementDispatcherV2OP is Utils, GnosisHelpers, ContractCodeChe
         console.log(string.concat("  [OK] ", name, " settlement recipients"));
     }
 
-    function _verifyBytecode(string memory name, address onChainImpl, BinSponsor binSponsor) internal {
+    function _verifyBytecode(string memory name, address onChainImpl, uint8 binSponsor) internal {
         SettlementDispatcherV2 localDeploy = new SettlementDispatcherV2(binSponsor, DATA_PROVIDER);
         console.log(string.concat("  ", name, ": comparing on-chain impl vs local deploy..."));
         verifyContractByteCodeMatch(onChainImpl, address(localDeploy));

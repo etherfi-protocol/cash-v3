@@ -5,7 +5,8 @@ import { IERC20 } from "@openzeppelin/contracts/interfaces/IERC20.sol";
 import { IERC20Metadata } from "@openzeppelin/contracts/interfaces/IERC20Metadata.sol";
 import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 
-import { BinSponsor, Cashback, CashbackTokens, Mode } from "../../../../src/interfaces/ICashModule.sol";
+import { Cashback, CashbackTokens, Mode } from "../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../scripts/utils/BinSponsor.sol";
 import { IDebtManager } from "../../../../src/interfaces/IDebtManager.sol";
 import { ArrayDeDupLib } from "../../../../src/libraries/ArrayDeDupLib.sol";
 import { IAggregatorV3, PriceProvider } from "../../../../src/oracle/PriceProvider.sol";

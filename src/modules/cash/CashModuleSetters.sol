@@ -5,7 +5,7 @@ import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { EnumerableSetLib } from "solady/utils/EnumerableSetLib.sol";
 
 import { ICashEventEmitter } from "../../interfaces/ICashEventEmitter.sol";
-import { BinSponsor, Mode, SafeCashConfig, SafeData, SafeTiers, WithdrawalRequest } from "../../interfaces/ICashModule.sol";
+import { Mode, SafeCashConfig, SafeData, SafeTiers, WithdrawalRequest } from "../../interfaces/ICashModule.sol";
 import { ICashbackDispatcher } from "../../interfaces/ICashbackDispatcher.sol";
 import { IDebtManager } from "../../interfaces/IDebtManager.sol";
 import { IEtherFiDataProvider } from "../../interfaces/IEtherFiDataProvider.sol";
@@ -47,7 +47,7 @@ contract CashModuleSetters is CashModuleStorageContract {
     function isAllowedLendRecipient(address to, bool isBorrow) external view returns (bool) {
         if (to == address(0)) return false;
         CashModuleStorage storage $ = _getCashModuleStorage();
-        if (to == $.settlementDispatcherReap || to == $.settlementDispatcherRain || to == $.settlementDispatcherPix || to == $.settlementDispatcherCardOrder) return true;
+        if ($.isSettlementDispatcher[to]) return true;
         return isBorrow && to == address($.debtManager);
     }
 
@@ -59,24 +59,12 @@ contract CashModuleSetters is CashModuleStorageContract {
      * @custom:throws OnlyRoleRegistryOwner if the caller is not the RoleRegistry owner
      * @custom:throws InvalidInput if dispatcher is the zero address
      */
-    function setSettlementDispatcher(BinSponsor binSponsor, address dispatcher) external onlyRoleRegistryOwner {
+    function setSettlementDispatcher(uint8 binSponsor, address dispatcher) external onlyRoleRegistryOwner {
         if (dispatcher == address(0)) revert InvalidInput();
 
         CashModuleStorage storage $ = _getCashModuleStorage();
-
-        if (binSponsor == BinSponsor.Rain) {
-            $.cashEventEmitter.emitSettlementDispatcherUpdated(binSponsor, $.settlementDispatcherRain, dispatcher);
-            $.settlementDispatcherRain = dispatcher;
-        } else if (binSponsor == BinSponsor.PIX) {
-            $.cashEventEmitter.emitSettlementDispatcherUpdated(binSponsor, $.settlementDispatcherPix, dispatcher);
-            $.settlementDispatcherPix = dispatcher;
-        } else if (binSponsor == BinSponsor.CardOrder) {
-            $.cashEventEmitter.emitSettlementDispatcherUpdated(binSponsor, $.settlementDispatcherCardOrder, dispatcher);
-            $.settlementDispatcherCardOrder = dispatcher;
-        } else {
-            $.cashEventEmitter.emitSettlementDispatcherUpdated(binSponsor, $.settlementDispatcherReap, dispatcher);
-            $.settlementDispatcherReap = dispatcher;
-        }
+        address oldDispatcher = _setSettlementDispatcher($, binSponsor, dispatcher);
+        $.cashEventEmitter.emitSettlementDispatcherUpdated(binSponsor, oldDispatcher, dispatcher);
     }
 
     /**

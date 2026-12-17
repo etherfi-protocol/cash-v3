@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {SettlementDispatcher, BinSponsor} from "../src/settlement-dispatcher/SettlementDispatcher.sol";
+import { SettlementDispatcher } from "../src/settlement-dispatcher/SettlementDispatcher.sol";
+import { BinSponsor } from "./utils/BinSponsor.sol";
 import {Utils, ChainConfig} from "./utils/Utils.sol";
 import {stdJson} from "forge-std/StdJson.sol";
 

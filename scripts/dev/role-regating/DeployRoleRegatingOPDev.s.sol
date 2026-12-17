@@ -21,7 +21,7 @@ import { StockWithdrawModule } from "../../../src/stock-withdraw/StockWithdrawMo
 import { LendGateway } from "../../../src/modules/lend-gateway/LendGateway.sol";
 import { TopUpDest } from "../../../src/top-up/TopUpDest.sol";
 import { SettlementDispatcherV2 } from "../../../src/settlement-dispatcher/SettlementDispatcherV2.sol";
-import { BinSponsor } from "../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../utils/BinSponsor.sol";
 import { CashbackDispatcher } from "../../../src/cashback-dispatcher/CashbackDispatcher.sol";
 import { EtherFiLiquidModule } from "../../../src/modules/etherfi/EtherFiLiquidModule.sol";
 import { EtherFiLiquidModuleWithReferrer } from "../../../src/modules/etherfi/EtherFiLiquidModuleWithReferrer.sol";

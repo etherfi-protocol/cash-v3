@@ -2,7 +2,7 @@
 pragma solidity ^0.8.28;
 
 import { SpendingLimit } from "../libraries/SpendingLimitLib.sol";
-import { Mode, SafeTiers, BinSponsor } from "./ICashModule.sol";
+import { Mode, SafeTiers } from "./ICashModule.sol";
 
 /**
  * @title ICashEventEmitter
@@ -31,7 +31,7 @@ interface ICashEventEmitter {
      * @param oldDispatcher Address of the old dispatcher for the bin sponsor
      * @param newDispatcher Address of the new dispatcher for the bin sponsor
      */
-    function emitSettlementDispatcherUpdated(BinSponsor binSponsor, address oldDispatcher, address newDispatcher) external;
+    function emitSettlementDispatcherUpdated(uint8 binSponsor, address oldDispatcher, address newDispatcher) external;
 
     /// @notice Emits the LendGatewaySet event
     function emitLendGatewaySet(address gateway) external;
@@ -71,7 +71,7 @@ interface ICashEventEmitter {
      * @param totalUsdAmt Total amount in USD
      * @param mode Operational mode
      */
-    function emitSpend(address safe, bytes32 txId, BinSponsor binSponsor, address[] memory tokens, uint256[] memory amounts, uint256[] memory amountsInUsd, uint256 totalUsdAmt, Mode mode) external;
+    function emitSpend(address safe, bytes32 txId, uint8 binSponsor, address[] memory tokens, uint256[] memory amounts, uint256[] memory amountsInUsd, uint256 totalUsdAmt, Mode mode) external;
     
     /**
      * @notice Emits an event when the mode is changed

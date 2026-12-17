@@ -6,9 +6,9 @@ import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import { CashModuleTestSetup } from "../CashModuleTestSetup.t.sol";
 import { MockERC20 } from "../../../../../src/mocks/MockERC20.sol";
 import { PriceProvider } from "../../../../../src/oracle/PriceProvider.sol";
-import { IAggregatorV3 } from "../../../../../src/interfaces/IAggregatorV3.sol"; 
-import { IDebtManager } from "../../../../../src/interfaces/IDebtManager.sol"; 
-import { BinSponsor } from "../../../../../src/interfaces/ICashModule.sol"; 
+import { IAggregatorV3 } from "../../../../../src/interfaces/IAggregatorV3.sol";
+import { IDebtManager } from "../../../../../src/interfaces/IDebtManager.sol";
+import { BinSponsor } from "../../../../../scripts/utils/BinSponsor.sol";
 
 contract DebtManagerInterestIndexTest is CashModuleTestSetup {
     using Math for uint256;

@@ -7,7 +7,8 @@ import { UUPSUpgradeable } from "@openzeppelin/contracts-upgradeable/proxy/utils
 
 import { Utils } from "./utils/Utils.sol";
 import { CashEventEmitter } from "../src/modules/cash/CashEventEmitter.sol";
-import { CashModuleCore, BinSponsor } from "../src/modules/cash/CashModuleCore.sol";
+import { CashModuleCore } from "../src/modules/cash/CashModuleCore.sol";
+import { BinSponsor } from "./utils/BinSponsor.sol";
 import { CashbackDispatcher } from "../src/cashback-dispatcher/CashbackDispatcher.sol";
 
 contract CashbackTypesUpgrade is Utils {

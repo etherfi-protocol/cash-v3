@@ -9,7 +9,7 @@ import { UpgradeableProxy } from "../../../../../src/utils/UpgradeableProxy.sol"
 import { SettlementDispatcherV2 } from "../../../../../src/settlement-dispatcher/SettlementDispatcherV2.sol";
 import { ICCTPTokenMessenger } from "../../../../../src/interfaces/ICCTPTokenMessenger.sol";
 import { RoleRegistry } from "../../../../../src/role-registry/RoleRegistry.sol";
-import { BinSponsor } from "../../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../../scripts/utils/BinSponsor.sol";
 import { Constants } from "../../../../../src/utils/Constants.sol";
 import { MockERC20 } from "../../../../../src/mocks/MockERC20.sol";
 
