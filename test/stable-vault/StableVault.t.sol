@@ -13,6 +13,7 @@ import { StableVault } from "../../src/stable-vault/StableVault.sol";
 
 import { ReentrancyGuardTransientUpgradeable } from "@openzeppelin/contracts-upgradeable/utils/ReentrancyGuardTransientUpgradeable.sol";
 import { ERC20 } from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
+import { ERC20 as SoladyERC20 } from "solady/tokens/ERC20.sol";
 
 /// Takes 1% of every transfer between accounts.
 contract FeeOnTransferToken is ERC20 {
@@ -159,16 +160,34 @@ contract StableVaultTest is Test {
         vault.pause();
     }
 
-    function test_storageLayout_plainSlots() public {
-        vm.prank(alice);
+    /// Solady's slot formulas, copied from solady/tokens/ERC20.sol
+    function test_storageLayout_soladySlots() public {
+        vm.startPrank(alice);
         vault.deposit(100e6);
-        vm.prank(alice);
         vault.approve(bob, 7);
+        vm.stopPrank();
 
-        assertEq(uint256(vm.load(address(vault), bytes32(uint256(0)))), 100e6, "totalSupply at slot 0");
-        assertEq(uint256(vm.load(address(vault), keccak256(abi.encode(alice, uint256(1))))), 100e6, "balanceOf at slot 1");
-        bytes32 inner = keccak256(abi.encode(alice, uint256(2)));
-        assertEq(uint256(vm.load(address(vault), keccak256(abi.encode(bob, inner)))), 7, "allowance at slot 2");
+        assertEq(uint256(vm.load(address(vault), bytes32(uint256(0x05345cdf77eb68f44c)))), 100e6, "totalSupply");
+        bytes32 balanceSlot = keccak256(abi.encodePacked(alice, bytes8(0), uint32(0x87a211a2)));
+        bytes32 allowanceSlot = keccak256(abi.encodePacked(alice, bytes8(0), uint32(0x7f5e9f20), bob));
+        assertEq(uint256(vm.load(address(vault), balanceSlot)), 100e6, "balanceOf");
+        assertEq(uint256(vm.load(address(vault), allowanceSlot)), 7, "allowance");
+        assertEq(uint256(vm.load(address(vault), bytes32(uint256(0)))), 0, "slot 0 unused");
+    }
+
+    function test_permit2_hasNoDefaultAllowance() public view {
+        assertEq(vault.allowance(alice, 0x000000000022D473030F116dDEE9F6B43aC78BA3), 0);
+    }
+
+    function test_permit_setsAllowance() public {
+        (address signer, uint256 key) = makeAddrAndKey("signer");
+        bytes32 typehash = keccak256("Permit(address owner,address spender,uint256 value,uint256 nonce,uint256 deadline)");
+        bytes32 digest = keccak256(abi.encodePacked("\x19\x01", vault.DOMAIN_SEPARATOR(), keccak256(abi.encode(typehash, signer, bob, 5e6, 0, block.timestamp))));
+        (uint8 v, bytes32 r, bytes32 sig) = vm.sign(key, digest);
+
+        vault.permit(signer, bob, 5e6, block.timestamp, v, r, sig);
+        assertEq(vault.allowance(signer, bob), 5e6);
+        assertEq(vault.nonces(signer), 1);
     }
 
     function test_initialize_revertsOnSecondCall() public {
@@ -251,7 +270,7 @@ contract StableVaultTest is Test {
     function test_withdraw_revertsAboveBalance() public {
         vm.startPrank(alice);
         vault.deposit(100e6);
-        vm.expectRevert(StableVault.InsufficientBalance.selector);
+        vm.expectRevert(SoladyERC20.InsufficientBalance.selector);
         vault.withdraw(101e6);
         vm.stopPrank();
     }
@@ -274,7 +293,7 @@ contract StableVaultTest is Test {
 
     function test_transfer_revertsAboveBalance() public {
         vm.prank(alice);
-        vm.expectRevert(StableVault.InsufficientBalance.selector);
+        vm.expectRevert(SoladyERC20.InsufficientBalance.selector);
         vault.transfer(bob, 1);
     }
 
@@ -289,7 +308,7 @@ contract StableVaultTest is Test {
         assertEq(vault.allowance(alice, bob), 30e6);
 
         vm.prank(bob);
-        vm.expectRevert(StableVault.InsufficientAllowance.selector);
+        vm.expectRevert(SoladyERC20.InsufficientAllowance.selector);
         vault.transferFrom(alice, bob, 31e6);
     }
 
@@ -304,12 +323,12 @@ contract StableVaultTest is Test {
         assertEq(vault.allowance(alice, bob), type(uint256).max);
     }
 
-    function test_transferFrom_ownTokensNeedNoAllowance() public {
+    function test_transferFrom_ownTokensNeedAllowance() public {
         vm.startPrank(alice);
         vault.deposit(100e6);
+        vm.expectRevert(SoladyERC20.InsufficientAllowance.selector);
         vault.transferFrom(alice, bob, 100e6);
         vm.stopPrank();
-        assertEq(vault.balanceOf(bob), 100e6);
     }
 
     // ─── Fuzz ────────────────────────────────────────────────────────────────
