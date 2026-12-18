@@ -3,6 +3,9 @@ pragma solidity 0.8.28;
 
 import { IERC20 } from "@openzeppelin/contracts/interfaces/IERC20.sol";
 import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
+import { StdStorage, stdStorage } from "forge-std/Test.sol";
+
+import { UUPSProxy } from "../../src/UUPSProxy.sol";
 import { IZkLighter } from "../../src/interfaces/ILighter.sol";
 import { ITradingSafeLighterModule } from "../../src/interfaces/ITradingSafeLighterModule.sol";
 import { TradingSafe } from "../../src/trading-safe/TradingSafe.sol";
@@ -12,12 +15,15 @@ import { TradingSafeTestBase } from "./TradingSafeTestBase.t.sol";
 
 interface IZkLighterFork is IZkLighter {
     function openPriorityRequestCount() external view returns (uint64);
+    function getPendingBalance(address owner, uint16 assetIndex) external view returns (uint128);
+    function withdrawPendingBalance(address owner, uint16 assetIndex, uint128 baseAmount) external;
 }
 
 /// @dev Runs the module against Lighter's live contracts on an Ethereum mainnet fork. Lighter assigns
 ///      the safe its account index during its first deposit.
 contract TradingSafeLighterModuleForkTest is TradingSafeTestBase {
     using MessageHashUtils for bytes32;
+    using stdStorage for StdStorage;
 
     IZkLighterFork internal constant ZK_LIGHTER = IZkLighterFork(0x3B4D794a66304F130a4Db8F2551B0070dfCf5ca7);
     address internal constant L1_CORE_MESSAGING = 0x183ef7195d443a3dA7EC1d7003BaCa1ff490757D;
@@ -64,7 +70,7 @@ contract TradingSafeLighterModuleForkTest is TradingSafeTestBase {
         roleRegistry.grantRole(roleRegistry.ADMIN_TIMELOCK_ROLE(), owner);
         roleRegistry.grantRole(roleRegistry.PAUSER(), pauser);
 
-        module = new TradingSafeLighterModule(address(ZK_LIGHTER), L1_CORE_MESSAGING, REVOKED_KEY, address(dataProvider));
+        module = TradingSafeLighterModule(address(new UUPSProxy(address(new TradingSafeLighterModule(address(ZK_LIGHTER), L1_CORE_MESSAGING, REVOKED_KEY, address(dataProvider))), "")));
         roleRegistry.grantRole(module.TRADING_SAFE_LIGHTER_REVOKE_ROLE(), revoker);
 
         address[] memory mods = new address[](1);
@@ -187,6 +193,19 @@ contract TradingSafeLighterModuleForkTest is TradingSafeTestBase {
         module.forceWithdraw(safeAddr, accountIndex, WEETH_ASSET, SPOT, 0.4 ether, DEADLINE, signers, sigs);
 
         assertEq(ZK_LIGHTER.openPriorityRequestCount() - requestsBefore, 1);
+    }
+
+    function test_fork_pendingWithdrawalIsClaimableByAnyoneAndPaysTheSafe() public {
+        _giveLighterAccount();
+        // Stands in for Lighter processing a withdrawal, which credits the safe's pending balance.
+        stdstore.enable_packed_slots().target(address(ZK_LIGHTER)).sig("getPendingBalance(address,uint16)").with_key(safeAddr).with_key(uint256(USDC_ASSET)).checked_write(uint256(25e6));
+        uint256 balanceBefore = USDC.balanceOf(safeAddr);
+
+        vm.prank(makeAddr("stranger"));
+        ZK_LIGHTER.withdrawPendingBalance(safeAddr, USDC_ASSET, 25e6);
+
+        assertEq(USDC.balanceOf(safeAddr) - balanceBefore, 25e6);
+        assertEq(ZK_LIGHTER.getPendingBalance(safeAddr, USDC_ASSET), 0);
     }
 
     function test_fork_forceBurnShares() public {

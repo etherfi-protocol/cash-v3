@@ -5,9 +5,11 @@ import { IERC20 } from "@openzeppelin/contracts/interfaces/IERC20.sol";
 import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import { SafeCast } from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 
+import { UUPSProxy } from "../../src/UUPSProxy.sol";
 import { ITradingSafeLighterModule } from "../../src/interfaces/ITradingSafeLighterModule.sol";
 import { MockERC20 } from "../../src/mocks/MockERC20.sol";
 import { ModuleBase } from "../../src/modules/ModuleBase.sol";
+import { RoleRegistry } from "../../src/role-registry/RoleRegistry.sol";
 import { TradingSafe } from "../../src/trading-safe/TradingSafe.sol";
 import { TradingSafeFactory } from "../../src/trading-safe/TradingSafeFactory.sol";
 import { TradingSafeLighterModule } from "../../src/trading-safe/TradingSafeLighterModule.sol";
@@ -161,7 +163,7 @@ contract TradingSafeLighterModuleTest is TradingSafeTestBase {
         zkLighter.setAsset(WEETH_ASSET, address(weEth), WEETH_TICK);
         zkLighter.setAsset(ETH_ASSET, address(0), WEETH_TICK);
         messaging = new MockL1CoreMessaging();
-        module = new TradingSafeLighterModule(address(zkLighter), address(messaging), REVOKED_KEY, address(dataProvider));
+        module = TradingSafeLighterModule(address(new UUPSProxy(address(new TradingSafeLighterModule(address(zkLighter), address(messaging), REVOKED_KEY, address(dataProvider))), "")));
         roleRegistry.grantRole(module.TRADING_SAFE_LIGHTER_REVOKE_ROLE(), revoker);
 
         address[] memory mods = new address[](1);
@@ -608,6 +610,26 @@ contract TradingSafeLighterModuleTest is TradingSafeTestBase {
         vm.prank(unpauser);
         module.unpause(ITradingSafeLighterModule.Action.Deposit);
         assertFalse(module.paused(ITradingSafeLighterModule.Action.Deposit));
+    }
+
+    // ---- Upgrade ----
+
+    function test_upgrade_onlyRoleRegistryOwnerAndKeepsState() public {
+        vm.prank(revoker);
+        module.emergencyRevoke(safeAddr);
+        _pause(ITradingSafeLighterModule.Action.Deposit);
+        address newImpl = address(new TradingSafeLighterModule(address(zkLighter), address(messaging), REVOKED_KEY, address(dataProvider)));
+
+        vm.prank(relayer);
+        vm.expectRevert(RoleRegistry.OnlyUpgrader.selector);
+        module.upgradeToAndCall(newImpl, "");
+
+        vm.prank(owner);
+        module.upgradeToAndCall(newImpl, "");
+        assertEq(address(uint160(uint256(vm.load(address(module), 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc)))), newImpl);
+        assertEq(module.keyEpoch(safeAddr), 1);
+        assertTrue(module.paused(ITradingSafeLighterModule.Action.Deposit));
+        assertFalse(module.paused(ITradingSafeLighterModule.Action.RegisterKey));
     }
 
     // ---- Helpers ----

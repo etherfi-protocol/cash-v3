@@ -4,17 +4,19 @@ pragma solidity ^0.8.28;
 import { stdJson } from "forge-std/StdJson.sol";
 import { console2 } from "forge-std/console2.sol";
 
+import { UUPSProxy } from "../../src/UUPSProxy.sol";
 import { EtherFiDataProvider } from "../../src/data-provider/EtherFiDataProvider.sol";
 import { ITradingSafeLighterModule } from "../../src/interfaces/ITradingSafeLighterModule.sol";
 import { RoleRegistry } from "../../src/role-registry/RoleRegistry.sol";
 import { TradingSafeLighterModule } from "../../src/trading-safe/TradingSafeLighterModule.sol";
 import { EtherFiDeployer } from "../../src/utils/EtherFiDeployer.sol";
+import { ContractCodeChecker } from "../utils/ContractCodeChecker.sol";
 import { Utils } from "../utils/Utils.sol";
 
 /**
  * @notice Deploys and enables the `TradingSafeLighterModule` on the Ethereum dev trading stack.
- * @dev One broadcast from `DEV_ADMIN`, which owns the dev RoleRegistry: deploy, grant the pause and
- *      revoke roles, then `configureDefaultModules([module], [true])` so the module is on for every
+ * @dev One broadcast from `DEV_ADMIN`, which owns the dev RoleRegistry: deploy the implementation
+ *      and its UUPS proxy, grant the pause and revoke roles, then `configureDefaultModules([module], [true])` so the module is on for every
  *      dev TradingSafe. Safe to re-run: each step is skipped when already in place. With PRIVATE_KEY
  *      unset the run impersonates DEV_ADMIN (fork simulation).
  *
@@ -27,7 +29,7 @@ import { Utils } from "../utils/Utils.sol";
  *     --rpc-url mainnet --account dev-admin --broadcast --slow --verify
  *   `--slow` waits for each transaction, so a failed deploy is never followed by the enable step.
  */
-contract DeployTradingSafeLighterModuleDev is Utils {
+contract DeployTradingSafeLighterModuleDev is Utils, ContractCodeChecker {
     using stdJson for string;
 
     EtherFiDeployer private constant DEPLOYER = EtherFiDeployer(0xFCD957b5913d607BF2222280093421B1e2Af6f30);
@@ -42,6 +44,7 @@ contract DeployTradingSafeLighterModuleDev is Utils {
     /// @dev Counter in the revoked key's recipe; see the module's constructor NatSpec.
     string private constant REVOKED_KEY_SEED = "ether.fi revoked Lighter trading key|2|";
 
+    string private constant IMPL_SALT_NAME = "TradingAccount.Dev.v1.TradingSafeLighterModuleImpl";
     string private constant SALT_NAME = "TradingAccount.Dev.v1.TradingSafeLighterModule";
     string private constant MANIFEST_PATH = "/deployments/dev/1/trading-account.json";
     string private constant MANIFEST_KEY = "TradingSafeLighterModule";
@@ -69,18 +72,31 @@ contract DeployTradingSafeLighterModuleDev is Utils {
         bytes32[3] memory roles = [registry.PAUSER(), registry.UNPAUSER(), keccak256("TRADING_SAFE_LIGHTER_REVOKE_ROLE")];
         require(roles[0] == keccak256("PAUSER") && roles[1] == keccak256("UNPAUSER"), "unexpected role hashes");
 
+        address impl = DEPLOYER.getDeterministicAddress(getSalt(IMPL_SALT_NAME));
         address module = DEPLOYER.getDeterministicAddress(getSalt(SALT_NAME));
+        bool implWasDeployed = impl.code.length > 0;
         bool wasDeployed = module.code.length > 0;
-        // A module already at the address is reused only if it is this exact build with these arguments.
-        if (wasDeployed) require(module.codehash == address(new TradingSafeLighterModule(ZK_LIGHTER, L1_CORE_MESSAGING, revokedKey, dataProvider)).codehash, "existing module is a different build");
+        // Contracts already at the addresses are reused only if they are this exact build with these arguments.
+        if (implWasDeployed || wasDeployed) {
+            address localImpl = address(new TradingSafeLighterModule(ZK_LIGHTER, L1_CORE_MESSAGING, revokedKey, dataProvider));
+            if (implWasDeployed) requireCodeMatchAllowingAddressEmbeds("TradingSafeLighterModuleImpl", impl, localImpl);
+            if (wasDeployed) {
+                requireExactCodeMatch("TradingSafeLighterModule", module, address(new UUPSProxy(localImpl, "")));
+                require(_implementationOf(module) == impl, "existing module points at another implementation");
+            }
+        }
         bool wasDefault = provider.isDefaultModule(module);
         console2.log("predicted module", module);
         console2.log("already deployed", wasDeployed);
         console2.log("already default ", wasDefault);
 
         _startBroadcast();
-        if (!wasDeployed) {
+        if (!implWasDeployed) {
             bytes memory initCode = abi.encodePacked(type(TradingSafeLighterModule).creationCode, abi.encode(ZK_LIGHTER, L1_CORE_MESSAGING, revokedKey, dataProvider));
+            require(DEPLOYER.deploy(getSalt(IMPL_SALT_NAME), initCode) == impl, "implementation deployed off the predicted address");
+        }
+        if (!wasDeployed) {
+            bytes memory initCode = abi.encodePacked(type(UUPSProxy).creationCode, abi.encode(impl, ""));
             require(DEPLOYER.deploy(getSalt(SALT_NAME), initCode) == module, "deployed off the predicted address");
         }
         // Pause and revoke are live before the module is.
@@ -96,6 +112,7 @@ contract DeployTradingSafeLighterModuleDev is Utils {
         }
         vm.stopBroadcast();
 
+        require(_implementationOf(module) == impl, "module points at another implementation");
         TradingSafeLighterModule deployed = TradingSafeLighterModule(module);
         require(address(deployed.zkLighter()) == ZK_LIGHTER, "module bound to wrong ZkLighter");
         require(address(deployed.l1CoreMessaging()) == L1_CORE_MESSAGING, "module bound to wrong L1CoreMessaging");
@@ -122,6 +139,11 @@ contract DeployTradingSafeLighterModuleDev is Utils {
             key = abi.encodePacked(key, bytes8(sha256(abi.encodePacked(REVOKED_KEY_SEED, vm.toString(i)))));
         }
         return key;
+    }
+
+    /// @dev Reads the implementation address from the proxy's ERC-1967 slot.
+    function _implementationOf(address proxy) private view returns (address) {
+        return address(uint160(uint256(vm.load(proxy, 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc))));
     }
 
     /// @dev Rewrites the manifest key-for-key: `vm.writeJson` into a single key can only replace
