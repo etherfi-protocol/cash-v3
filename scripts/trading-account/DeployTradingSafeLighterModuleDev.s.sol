@@ -83,6 +83,8 @@ contract DeployTradingSafeLighterModuleDev is Utils, ContractCodeChecker {
             if (wasDeployed) {
                 requireExactCodeMatch("TradingSafeLighterModule", module, address(new UUPSProxy(localImpl, "")));
                 require(_implementationOf(module) == impl, "existing module points at another implementation");
+                // OpenZeppelin Initializable's storage slot: 1 once `initialize` has run.
+                require(uint256(vm.load(module, 0xf0c57e16840df040f15088dc2f81fe391c3923bec73e23a9662efc9c229c6a00)) == 1, "existing module is not initialized");
             }
         }
         bool wasDefault = provider.isDefaultModule(module);
@@ -96,7 +98,7 @@ contract DeployTradingSafeLighterModuleDev is Utils, ContractCodeChecker {
             require(DEPLOYER.deploy(getSalt(IMPL_SALT_NAME), initCode) == impl, "implementation deployed off the predicted address");
         }
         if (!wasDeployed) {
-            bytes memory initCode = abi.encodePacked(type(UUPSProxy).creationCode, abi.encode(impl, ""));
+            bytes memory initCode = abi.encodePacked(type(UUPSProxy).creationCode, abi.encode(impl, abi.encodeCall(TradingSafeLighterModule.initialize, (DEV_REGISTRY))));
             require(DEPLOYER.deploy(getSalt(SALT_NAME), initCode) == module, "deployed off the predicted address");
         }
         // Pause and revoke are live before the module is.
@@ -118,6 +120,7 @@ contract DeployTradingSafeLighterModuleDev is Utils, ContractCodeChecker {
         require(address(deployed.l1CoreMessaging()) == L1_CORE_MESSAGING, "module bound to wrong L1CoreMessaging");
         require(address(deployed.etherFiDataProvider()) == dataProvider, "module bound to wrong data provider");
         require(keccak256(deployed.revokedPubKey()) == keccak256(revokedKey), "module holds a different revoked key");
+        require(address(deployed.roleRegistry()) == DEV_REGISTRY, "module initialized with wrong role registry");
         require(deployed.TRADING_SAFE_LIGHTER_REVOKE_ROLE() == roles[2], "unexpected revoke role hash");
         require(!deployed.paused(ITradingSafeLighterModule.Action.Deposit) && !deployed.paused(ITradingSafeLighterModule.Action.RegisterKey), "module must be left unpaused");
 

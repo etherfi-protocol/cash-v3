@@ -70,7 +70,7 @@ contract TradingSafeLighterModuleForkTest is TradingSafeTestBase {
         roleRegistry.grantRole(roleRegistry.ADMIN_TIMELOCK_ROLE(), owner);
         roleRegistry.grantRole(roleRegistry.PAUSER(), pauser);
 
-        module = TradingSafeLighterModule(address(new UUPSProxy(address(new TradingSafeLighterModule(address(ZK_LIGHTER), L1_CORE_MESSAGING, REVOKED_KEY, address(dataProvider))), "")));
+        module = TradingSafeLighterModule(address(new UUPSProxy(address(new TradingSafeLighterModule(address(ZK_LIGHTER), L1_CORE_MESSAGING, REVOKED_KEY, address(dataProvider))), abi.encodeCall(TradingSafeLighterModule.initialize, (address(roleRegistry))))));
         roleRegistry.grantRole(module.TRADING_SAFE_LIGHTER_REVOKE_ROLE(), revoker);
 
         address[] memory mods = new address[](1);
@@ -169,7 +169,7 @@ contract TradingSafeLighterModuleForkTest is TradingSafeTestBase {
         assertEq(ZK_LIGHTER.openPriorityRequestCount() - requestsBefore, 1);
     }
 
-    function test_fork_forceWithdraw_usdcWhileEverythingIsPaused() public {
+    function test_fork_forceWithdraw_usdcWhileBothActionsArePaused() public {
         _giveLighterAccount();
         vm.startPrank(pauser);
         module.pause(ITradingSafeLighterModule.Action.Deposit);

@@ -2,7 +2,7 @@
 pragma solidity 0.8.28;
 
 interface ITradingSafeLighterModule {
-    /// @notice The actions that can be paused, each on its own.
+    /// @notice The actions that can be paused, each on its own. The whole-module pause stops both.
     enum Action {
         Deposit,
         RegisterKey
@@ -19,6 +19,8 @@ interface ITradingSafeLighterModule {
     /// @notice Emitted on every revoke. `accountIndex` is 0 when the safe had no Lighter account,
     ///         in which case no request went to Lighter.
     event KeyRevocationRequested(address indexed safe, uint48 indexed accountIndex, uint256 keyEpoch);
+    /// @notice Emitted when an action's own pause is set or cleared. The whole-module pause emits
+    ///         `Paused(address)` and `Unpaused(address)` instead.
     event Paused(Action indexed action);
     event Unpaused(Action indexed action);
 

@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-import { UUPSUpgradeable } from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import { IERC20 } from "@openzeppelin/contracts/interfaces/IERC20.sol";
 import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import { SafeCast } from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 
 import { IEtherFiSafe } from "../interfaces/IEtherFiSafe.sol";
 import { IL1CoreMessaging, IZkLighter } from "../interfaces/ILighter.sol";
-import { IRoleRegistry } from "../interfaces/IRoleRegistry.sol";
 import { ITradingSafeLighterModule } from "../interfaces/ITradingSafeLighterModule.sol";
 import { ModuleBase } from "../modules/ModuleBase.sol";
+import { UpgradeableProxy } from "../utils/UpgradeableProxy.sol";
 
 /**
  * @title TradingSafeLighterModule
@@ -22,15 +21,15 @@ import { ModuleBase } from "../modules/ModuleBase.sol";
  *      Deposits always credit the safe itself. The owner quorum signs every other input.
  * @dev The relayer is untrusted, so owner-signed functions are permissionless. Replay protection is
  *      the safe nonce.
- * @dev Deposits and key registration pause separately, unlike the other TradingSafe modules, which
- *      pause as a whole. A problem at Lighter calls for stopping deposits while owners can still
- *      set a key to manage open positions; a problem with key registration calls for the reverse.
+ * @dev Deposits and key registration each have their own pause. A problem at Lighter calls for
+ *      stopping deposits while owners can still set a key to manage open positions; a problem with
+ *      key registration calls for the reverse. The whole-module `pause()` stops both.
  *      `forceWithdraw`, `forceBurnShares` and `emergencyRevoke` cannot be paused.
  * @dev Runs behind a UUPS proxy that the RoleRegistry owner can upgrade. The proxy holds the key
  *      epochs and pause flags; the Lighter addresses and the revoked key are immutables of the
  *      implementation.
  */
-contract TradingSafeLighterModule is ITradingSafeLighterModule, UUPSUpgradeable, ModuleBase {
+contract TradingSafeLighterModule is ITradingSafeLighterModule, ModuleBase, UpgradeableProxy {
     using MessageHashUtils for bytes32;
     using SafeCast for uint256;
 
@@ -59,7 +58,9 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, UUPSUpgradeable,
 
     /// @custom:storage-location erc7201:etherfi.storage.TradingSafeLighterModule
     struct TradingSafeLighterModuleStorage {
+        /// @notice Number of revokes per safe
         mapping(address safe => uint256 epoch) keyEpoch;
+        /// @notice Each action's own pause switch
         mapping(Action action => bool isPaused) paused;
     }
 
@@ -74,7 +75,7 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, UUPSUpgradeable,
     bytes32 private constant FORCE_BURN_SHARES_SIG = keccak256("TradingSafeLighterModule.forceBurnShares");
 
     /// @dev Reverts with `ActionPaused` while `action` is paused.
-    modifier whenNotPaused(Action action) {
+    modifier whenActionNotPaused(Action action) {
         if (paused(action)) revert ActionPaused(action);
         _;
     }
@@ -87,7 +88,8 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, UUPSUpgradeable,
      *        sha256("ether.fi revoked Lighter trading key|<counter>|<i>"), stored unchanged. Lighter
      *        reads each limb as a little-endian number. The counter is the lowest from 0 whose five
      *        limbs are below the field modulus and decode to a point on Lighter's curve. That is 2.
-     * @param _dataProvider EtherFi data provider (resolves the safe factory and role registry).
+     * @param _dataProvider EtherFi data provider (resolves the safe factory).
+     * @custom:oz-upgrades-unsafe-allow constructor
      */
     constructor(address _zkLighter, address _l1CoreMessaging, bytes memory _revokedPubKey, address _dataProvider) ModuleBase(_dataProvider) {
         if (_zkLighter == address(0) || _l1CoreMessaging == address(0) || keccak256(_revokedPubKey) != REVOKED_KEY_HASH) revert InvalidConfiguration();
@@ -101,6 +103,17 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, UUPSUpgradeable,
         }
         revokedKeyHead = bytes32(_revokedPubKey);
         revokedKeyTail = bytes8(tail);
+        _disableInitializers();
+    }
+
+    /**
+     * @notice Initializes the proxy.
+     * @param _roleRegistry Role registry behind the upgrade, pause and revoke checks. Must be the
+     *        data provider's.
+     */
+    function initialize(address _roleRegistry) external initializer {
+        if (_roleRegistry != address(etherFiDataProvider.roleRegistry())) revert InvalidConfiguration();
+        __UpgradeableProxy_init(_roleRegistry);
     }
 
     /// @notice No per-safe setup. Present because `ModuleBase` requires it.
@@ -114,12 +127,13 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, UUPSUpgradeable,
     /// @notice Incremented on every revoke and bound into the registration and deposit digests, so
     ///         one signed for the current epoch cannot be submitted after a revoke.
     function keyEpoch(address safe) public view returns (uint256) {
-        return _getStorage().keyEpoch[safe];
+        return _getTradingSafeLighterModuleStorage().keyEpoch[safe];
     }
 
-    /// @notice Whether an action is paused. Only deposits and key registration can be.
+    /// @notice Whether an action is paused, by its own switch or by the whole-module pause. Only
+    ///         deposits and key registration can be.
     function paused(Action action) public view returns (bool) {
-        return _getStorage().paused[action];
+        return paused() || _getTradingSafeLighterModuleStorage().paused[action];
     }
 
     /**
@@ -130,7 +144,7 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, UUPSUpgradeable,
      * @param signers Safe owner addresses that signed the authorization.
      * @param signatures Signatures from `signers` over the registration digest.
      */
-    function registerKey(address safe, bytes calldata pubKey, uint256 deadline, address[] calldata signers, bytes[] calldata signatures) external whenNotPaused(Action.RegisterKey) onlyEtherFiSafe(safe) {
+    function registerKey(address safe, bytes calldata pubKey, uint256 deadline, address[] calldata signers, bytes[] calldata signatures) external whenActionNotPaused(Action.RegisterKey) onlyEtherFiSafe(safe) {
         _verifySignatures(safe, REGISTER_KEY_SIG, keccak256(abi.encode(keccak256(pubKey), keyEpoch(safe))), deadline, signers, signatures);
         uint48 accountIndex = _masterAccountIndex(safe);
 
@@ -149,7 +163,7 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, UUPSUpgradeable,
      * @param signers Safe owner addresses that signed the authorization.
      * @param signatures Signatures from `signers` over the deposit digest.
      */
-    function deposit(address safe, uint16 assetIndex, uint8 routeType, uint256 amount, uint256 deadline, address[] calldata signers, bytes[] calldata signatures) external whenNotPaused(Action.Deposit) onlyEtherFiSafe(safe) {
+    function deposit(address safe, uint16 assetIndex, uint8 routeType, uint256 amount, uint256 deadline, address[] calldata signers, bytes[] calldata signatures) external whenActionNotPaused(Action.Deposit) onlyEtherFiSafe(safe) {
         if (amount == 0) revert InvalidAmount();
         _verifySignatures(safe, DEPOSIT_SIG, _depositHash(safe, assetIndex, routeType, amount), deadline, signers, signatures);
 
@@ -219,11 +233,11 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, UUPSUpgradeable,
      * @param safe TradingSafe whose trading key is cut off.
      */
     function emergencyRevoke(address safe) external onlyEtherFiSafe(safe) {
-        if (!_roleRegistry().hasRole(TRADING_SAFE_LIGHTER_REVOKE_ROLE, msg.sender)) revert OnlyRevokeRole();
+        if (!roleRegistry().hasRole(TRADING_SAFE_LIGHTER_REVOKE_ROLE, msg.sender)) revert OnlyRevokeRole();
 
         // Raised even when there is no Lighter account yet, so anything signed so far cannot
         // register a key once the account opens.
-        uint256 epoch = ++_getStorage().keyEpoch[safe];
+        uint256 epoch = ++_getTradingSafeLighterModuleStorage().keyEpoch[safe];
         uint48 accountIndex = zkLighter.addressToAccountIndex(safe);
         emit KeyRevocationRequested(safe, accountIndex, epoch);
         if (accountIndex == 0) return;
@@ -242,15 +256,15 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, UUPSUpgradeable,
 
     /// @notice Pause deposits or key registration. PAUSER role only.
     function pause(Action action) external {
-        _roleRegistry().onlyPauser(msg.sender);
-        _getStorage().paused[action] = true;
+        roleRegistry().onlyPauser(msg.sender);
+        _getTradingSafeLighterModuleStorage().paused[action] = true;
         emit Paused(action);
     }
 
-    /// @notice Unpause deposits or key registration. UNPAUSER role only.
+    /// @notice Clear an action's own pause. The whole-module pause is separate. UNPAUSER role only.
     function unpause(Action action) external {
-        _roleRegistry().onlyUnpauser(msg.sender);
-        _getStorage().paused[action] = false;
+        roleRegistry().onlyUnpauser(msg.sender);
+        _getTradingSafeLighterModuleStorage().paused[action] = false;
         emit Unpaused(action);
     }
 
@@ -339,21 +353,10 @@ contract TradingSafeLighterModule is ITradingSafeLighterModule, UUPSUpgradeable,
         if (!IEtherFiSafe(safe).checkSignatures(digest, signers, signatures)) revert InvalidSignature();
     }
 
-    /// @dev The role registry behind the revoke, pauser, unpauser and upgrade checks.
-    function _roleRegistry() private view returns (IRoleRegistry) {
-        return IRoleRegistry(etherFiDataProvider.roleRegistry());
-    }
-
-    /// @dev Only the RoleRegistry owner can upgrade.
-    function _authorizeUpgrade(address) internal view override {
-        _roleRegistry().onlyUpgrader(msg.sender);
-    }
-
-    function _getStorage() private pure returns (TradingSafeLighterModuleStorage storage) {
-        TradingSafeLighterModuleStorage storage $;
+    /// @dev Returns the storage struct from the ERC-7201 namespaced slot.
+    function _getTradingSafeLighterModuleStorage() private pure returns (TradingSafeLighterModuleStorage storage $) {
         assembly {
             $.slot := TradingSafeLighterModuleStorageLocation
         }
-        return $;
     }
 }

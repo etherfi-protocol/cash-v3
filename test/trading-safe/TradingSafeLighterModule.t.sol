@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
+import { Initializable } from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
 import { IERC20 } from "@openzeppelin/contracts/interfaces/IERC20.sol";
 import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import { SafeCast } from "@openzeppelin/contracts/utils/math/SafeCast.sol";
@@ -163,7 +164,7 @@ contract TradingSafeLighterModuleTest is TradingSafeTestBase {
         zkLighter.setAsset(WEETH_ASSET, address(weEth), WEETH_TICK);
         zkLighter.setAsset(ETH_ASSET, address(0), WEETH_TICK);
         messaging = new MockL1CoreMessaging();
-        module = TradingSafeLighterModule(address(new UUPSProxy(address(new TradingSafeLighterModule(address(zkLighter), address(messaging), REVOKED_KEY, address(dataProvider))), "")));
+        module = TradingSafeLighterModule(address(new UUPSProxy(address(new TradingSafeLighterModule(address(zkLighter), address(messaging), REVOKED_KEY, address(dataProvider))), abi.encodeCall(TradingSafeLighterModule.initialize, (address(roleRegistry))))));
         roleRegistry.grantRole(module.TRADING_SAFE_LIGHTER_REVOKE_ROLE(), revoker);
 
         address[] memory mods = new address[](1);
@@ -397,7 +398,7 @@ contract TradingSafeLighterModuleTest is TradingSafeTestBase {
         assertEq(messaging.lastWithdrawAmount(), 2 ether / WEETH_TICK);
     }
 
-    function test_forceWithdraw_namesASubAccountWhileEverythingIsPaused() public {
+    function test_forceWithdraw_namesASubAccountWhileBothActionsArePaused() public {
         _pause(ITradingSafeLighterModule.Action.Deposit);
         _pause(ITradingSafeLighterModule.Action.RegisterKey);
         (address[] memory signers, bytes[] memory sigs) = _sign(FORCE_WITHDRAW_SIG, _withdrawHash(SUB_ACCOUNT_INDEX, USDC_ASSET, PERPS, 25e6), DEADLINE);
@@ -471,7 +472,7 @@ contract TradingSafeLighterModuleTest is TradingSafeTestBase {
         module.forceBurnShares(safeAddr, 0, POOL_INDEX, 500, DEADLINE, signers, sigs);
     }
 
-    function test_forceBurnShares_requestsTheBurnWhileEverythingIsPaused() public {
+    function test_forceBurnShares_requestsTheBurnWhileBothActionsArePaused() public {
         _pause(ITradingSafeLighterModule.Action.Deposit);
         _pause(ITradingSafeLighterModule.Action.RegisterKey);
         (address[] memory signers, bytes[] memory sigs) = _sign(FORCE_BURN_SHARES_SIG, _burnHash(SUB_ACCOUNT_INDEX, POOL_INDEX, 500), DEADLINE);
@@ -528,7 +529,7 @@ contract TradingSafeLighterModuleTest is TradingSafeTestBase {
         module.emergencyRevoke(safeAddr);
     }
 
-    function test_emergencyRevoke_worksWhileEverythingIsPaused() public {
+    function test_emergencyRevoke_worksWhileBothActionsArePaused() public {
         _pause(ITradingSafeLighterModule.Action.Deposit);
         _pause(ITradingSafeLighterModule.Action.RegisterKey);
 
@@ -612,12 +613,70 @@ contract TradingSafeLighterModuleTest is TradingSafeTestBase {
         assertFalse(module.paused(ITradingSafeLighterModule.Action.Deposit));
     }
 
+    function test_pause_wholeModuleStopsDepositAndRegisterKeyButNotExitsOrRevoke() public {
+        vm.prank(relayer);
+        vm.expectRevert();
+        module.pause();
+
+        vm.prank(pauser);
+        module.pause();
+        assertTrue(module.paused(ITradingSafeLighterModule.Action.Deposit));
+        assertTrue(module.paused(ITradingSafeLighterModule.Action.RegisterKey));
+
+        usdc.mint(safeAddr, 100e6);
+        (address[] memory signers, bytes[] memory sigs) = _sign(DEPOSIT_SIG, _depositHash(USDC_ASSET, PERPS, 100e6), DEADLINE);
+        vm.expectRevert(abi.encodeWithSelector(ITradingSafeLighterModule.ActionPaused.selector, ITradingSafeLighterModule.Action.Deposit));
+        module.deposit(safeAddr, USDC_ASSET, PERPS, 100e6, DEADLINE, signers, sigs);
+
+        (signers, sigs) = _sign(REGISTER_KEY_SIG, _registerHash(TRADING_KEY), DEADLINE);
+        vm.expectRevert(abi.encodeWithSelector(ITradingSafeLighterModule.ActionPaused.selector, ITradingSafeLighterModule.Action.RegisterKey));
+        module.registerKey(safeAddr, TRADING_KEY, DEADLINE, signers, sigs);
+
+        (signers, sigs) = _sign(FORCE_WITHDRAW_SIG, _withdrawHash(ACCOUNT_INDEX, USDC_ASSET, PERPS, 25e6), DEADLINE);
+        module.forceWithdraw(safeAddr, ACCOUNT_INDEX, USDC_ASSET, PERPS, 25e6, DEADLINE, signers, sigs);
+        (signers, sigs) = _sign(FORCE_BURN_SHARES_SIG, _burnHash(SUB_ACCOUNT_INDEX, POOL_INDEX, 500), DEADLINE);
+        module.forceBurnShares(safeAddr, SUB_ACCOUNT_INDEX, POOL_INDEX, 500, DEADLINE, signers, sigs);
+        assertEq(messaging.lastBurnShares(), 500);
+        vm.prank(revoker);
+        module.emergencyRevoke(safeAddr);
+        assertEq(module.keyEpoch(safeAddr), 1);
+
+        // An action's own pause survives the whole-module unpause.
+        _pause(ITradingSafeLighterModule.Action.Deposit);
+        vm.prank(relayer);
+        vm.expectRevert();
+        module.unpause();
+        vm.prank(unpauser);
+        module.unpause();
+        assertTrue(module.paused(ITradingSafeLighterModule.Action.Deposit));
+        assertFalse(module.paused(ITradingSafeLighterModule.Action.RegisterKey));
+    }
+
+    function test_initialize_cannotRunAgainOrOnTheImplementation() public {
+        vm.expectRevert(Initializable.InvalidInitialization.selector);
+        module.initialize(address(roleRegistry));
+
+        TradingSafeLighterModule impl = new TradingSafeLighterModule(address(zkLighter), address(messaging), REVOKED_KEY, address(dataProvider));
+        vm.expectRevert(Initializable.InvalidInitialization.selector);
+        impl.initialize(address(roleRegistry));
+        assertEq(address(module.roleRegistry()), address(roleRegistry));
+    }
+
+    function test_initialize_revertsForARegistryThatIsNotTheDataProviders() public {
+        address impl = address(new TradingSafeLighterModule(address(zkLighter), address(messaging), REVOKED_KEY, address(dataProvider)));
+
+        vm.expectRevert(ITradingSafeLighterModule.InvalidConfiguration.selector);
+        new UUPSProxy(impl, abi.encodeCall(TradingSafeLighterModule.initialize, (makeAddr("otherRegistry"))));
+    }
+
     // ---- Upgrade ----
 
     function test_upgrade_onlyRoleRegistryOwnerAndKeepsState() public {
         vm.prank(revoker);
         module.emergencyRevoke(safeAddr);
         _pause(ITradingSafeLighterModule.Action.Deposit);
+        vm.prank(pauser);
+        module.pause();
         address newImpl = address(new TradingSafeLighterModule(address(zkLighter), address(messaging), REVOKED_KEY, address(dataProvider)));
 
         vm.prank(relayer);
@@ -628,6 +687,14 @@ contract TradingSafeLighterModuleTest is TradingSafeTestBase {
         module.upgradeToAndCall(newImpl, "");
         assertEq(address(uint160(uint256(vm.load(address(module), 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc)))), newImpl);
         assertEq(module.keyEpoch(safeAddr), 1);
+        assertTrue(module.paused());
+        assertEq(address(module.roleRegistry()), address(roleRegistry));
+        vm.expectRevert(Initializable.InvalidInitialization.selector);
+        module.initialize(address(roleRegistry));
+
+        // The action's own pause is still set once the whole-module pause is lifted.
+        vm.prank(unpauser);
+        module.unpause();
         assertTrue(module.paused(ITradingSafeLighterModule.Action.Deposit));
         assertFalse(module.paused(ITradingSafeLighterModule.Action.RegisterKey));
     }
