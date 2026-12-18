@@ -10,7 +10,6 @@ import { IBoringOnChainQueue } from "../interfaces/IBoringOnChainQueue.sol";
 import { IOFT, MessagingFee, MessagingReceipt, OFTReceipt, SendParam } from "../interfaces/IOFT.sol";
 import { IL2StandardBridge } from "../interfaces/IL2StandardBridge.sol";
 import { IFraxCustodian } from "../interfaces/IFraxCustodian.sol";
-import { IFraxRemoteHop } from "../interfaces/IFraxRemoteHop.sol";
 import { IMidasVault } from "../interfaces/IMidasVault.sol";
 import { ICCTPTokenMessenger } from "../interfaces/ICCTPTokenMessenger.sol";
 import { UpgradeableProxy } from "../utils/UpgradeableProxy.sol";
@@ -54,14 +53,16 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     bytes32 public constant SETTLEMENT_DISPATCHER_BRIDGER_ROLE = keccak256("SETTLEMENT_DISPATCHER_BRIDGER_ROLE");
 
     /**
+     * @notice Role identifier for the timelock that controls settlement routing, CCTP config and the refund transfer allowlist
+     *         on dispatchers where useSettlementDispatcherTimelock is true
+     * @dev Required instead of ADMIN_TIMELOCK_ROLE by functions guarded with onlySettingsTimelock when useSettlementDispatcherTimelock is true
+     */
+    bytes32 public constant SETTLEMENT_DISPATCHER_TIMELOCK_ROLE = keccak256("SETTLEMENT_DISPATCHER_TIMELOCK_ROLE");
+
+    /**
      * @notice Address of the OP Stack L2 Standard Bridge
      */
     address public constant L2_STANDARD_BRIDGE = 0x4200000000000000000000000000000000000010;
-
-    /**
-     * @notice LayerZero Ethereum endpoint ID
-     */
-    uint32 public constant ETHEREUM_EID = 30_101;
 
     /**
      * @notice Dust threshold for LayerZero OFT decimal conversion (1e12)
@@ -110,6 +111,10 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
         uint256 cctpMaxFee;
         /// @notice CCTP minimum finality threshold
         uint32 cctpMinFinalityThreshold;
+        /// @notice Tokens that transferFundsToRefundWallet may move; every other token reverts
+        mapping(address token => bool allowed) refundTransferAllowed;
+        /// @notice True if onlySettingsTimelock functions require SETTLEMENT_DISPATCHER_TIMELOCK_ROLE instead of ADMIN_TIMELOCK_ROLE
+        bool useSettlementDispatcherTimelock;
     }
 
     /**
@@ -142,7 +147,7 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     
     /**
      * @notice Emitted when funds are withdrawn from the contract
-     * @param token Address of the token that was withdrawn (address(0) for ETH)
+     * @param token Address of the token that was withdrawn (0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE, Constants.ETH, for native ETH)
      * @param amount Amount of tokens or ETH that was withdrawn
      * @param recipient Address that received the withdrawn funds
      */
@@ -187,6 +192,19 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     event RefundWalletSet(address indexed refundWallet);
 
     /**
+     * @notice Emitted when a token is added to or removed from the refund transfer allowlist
+     * @param token Address of the token (0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE, Constants.ETH, for native ETH)
+     * @param allowed True if transferFundsToRefundWallet may move the token
+     */
+    event RefundTransferAllowedSet(address indexed token, bool allowed);
+
+    /**
+     * @notice Emitted when the upgrade timelock switches onlySettingsTimelock functions between the two timelocks
+     * @param enabled True if those functions now require SETTLEMENT_DISPATCHER_TIMELOCK_ROLE, false if ADMIN_TIMELOCK_ROLE
+     */
+    event UseSettlementDispatcherTimelockSet(bool enabled);
+
+    /**
      * @notice Emitted when Frax config is set
      * @param fraxUsd Frax USD token address
      * @param fraxCustodian Frax custodian address
@@ -201,13 +219,6 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
      * @param amountOut Amount of USDC received
      */
     event FraxRedeemed(uint256 amount, uint256 amountOut);
-
-    /**
-     * @notice Emitted when Frax USD is redeemed asynchronously via RemoteHop
-     * @param amount Amount of Frax USD sent cross-chain
-     * @param recipient Recipient address on Ethereum
-     */
-    event FraxAsyncRedeemed(uint256 amount, address indexed recipient);
 
     /**
      * @notice Emitted when Midas redemption vault is set for a token
@@ -306,6 +317,11 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     error RefundWalletNotSet();
 
     /**
+     * @notice Thrown when transferring a token that is not on the refund transfer allowlist to the refund wallet
+     */
+    error RefundTransferNotAllowed();
+
+    /**
      * @notice Thrown when the return amount is less than min return
      */
     error InsufficientReturnAmount();
@@ -314,11 +330,6 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
      * @notice Thrown when Frax config (fraxUsd or fraxCustodian) is not set
      */
     error FraxConfigNotSet();
-
-    /**
-     * @notice Thrown when native fee is insufficient for LayerZero bridging
-     */
-    error InsufficientNativeFee();
 
     /**
      * @notice Thrown when amount contains dust (not a multiple of DUST_THRESHOLD)
@@ -339,6 +350,15 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
      * @notice Thrown when CCTP config is not set
      */
     error CCTPConfigNotSet();
+
+    /**
+     * @dev Restricts access to SETTLEMENT_DISPATCHER_TIMELOCK_ROLE when useSettlementDispatcherTimelock is true,
+     *      otherwise to the registry's ADMIN_TIMELOCK_ROLE
+     */
+    modifier onlySettingsTimelock() {
+        _checkSettingsTimelock();
+        _;
+    }
 
     /**
      * @notice Constructor that disables initializers
@@ -377,6 +397,47 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     }
 
     /**
+     * @notice Returns the role required by functions guarded with onlySettingsTimelock on this dispatcher
+     * @return SETTLEMENT_DISPATCHER_TIMELOCK_ROLE when useSettlementDispatcherTimelock is true, otherwise the registry's ADMIN_TIMELOCK_ROLE
+     */
+    function settingsTimelockRole() public view returns (bytes32) {
+        if (useSettlementDispatcherTimelock()) return SETTLEMENT_DISPATCHER_TIMELOCK_ROLE;
+        return roleRegistry().ADMIN_TIMELOCK_ROLE();
+    }
+
+    /**
+     * @notice Returns whether onlySettingsTimelock functions require SETTLEMENT_DISPATCHER_TIMELOCK_ROLE
+     * @return True if they require SETTLEMENT_DISPATCHER_TIMELOCK_ROLE, false if they require ADMIN_TIMELOCK_ROLE (the default)
+     */
+    function useSettlementDispatcherTimelock() public view returns (bool) {
+        return _getSettlementDispatcherV2Storage().useSettlementDispatcherTimelock;
+    }
+
+    /**
+     * @notice Switches onlySettingsTimelock functions between SETTLEMENT_DISPATCHER_TIMELOCK_ROLE and ADMIN_TIMELOCK_ROLE
+     * @dev Only callable by the role registry owner
+     * @param enabled True to require SETTLEMENT_DISPATCHER_TIMELOCK_ROLE, false to require ADMIN_TIMELOCK_ROLE
+     * @custom:throws OnlyRoleRegistryOwner If msg.sender is not the role registry owner
+     */
+    function setUseSettlementDispatcherTimelock(bool enabled) external onlyRoleRegistryOwner {
+        _getSettlementDispatcherV2Storage().useSettlementDispatcherTimelock = enabled;
+        emit UseSettlementDispatcherTimelockSet(enabled);
+    }
+
+    /**
+     * @dev Reverts unless msg.sender holds the role returned by settingsTimelockRole
+     * @custom:throws Unauthorized If useSettlementDispatcherTimelock is true and msg.sender lacks SETTLEMENT_DISPATCHER_TIMELOCK_ROLE
+     * @custom:throws OnlyAdminTimelock If useSettlementDispatcherTimelock is false and msg.sender lacks ADMIN_TIMELOCK_ROLE
+     */
+    function _checkSettingsTimelock() internal view {
+        if (useSettlementDispatcherTimelock()) {
+            if (!roleRegistry().hasRole(SETTLEMENT_DISPATCHER_TIMELOCK_ROLE, msg.sender)) revert Unauthorized();
+        } else {
+            roleRegistry().onlyAdminTimelock(msg.sender);
+        }
+    }
+
+    /**
      * @notice Function to fetch the destination data for a token
      * @param token Address of the token
      * @return Destination data struct for the specified token
@@ -387,14 +448,14 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Function to set the destination data for an array of tokens
-     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE)
+     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
      * @param tokens Addresses of tokens to configure
      * @param destDatas Destination data structs for respective tokens
      * @custom:throws ArrayLengthMismatch If arrays have different lengths
      * @custom:throws InvalidValue If any address parameter is zero
      * @custom:throws StargateValueInvalid If the Stargate router doesn't support the token
      */
-    function setDestinationData(address[] calldata tokens, DestinationData[] calldata destDatas) external virtual onlyAdminTimelock {
+    function setDestinationData(address[] calldata tokens, DestinationData[] calldata destDatas) external virtual onlySettingsTimelock {
         _setDestinationData(tokens, destDatas);
     }
 
@@ -446,6 +507,34 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
             return configurableRefundWallet;
         }
         return dataProvider.getRefundWallet();
+    }
+
+    /**
+     * @notice Adds tokens to or removes them from the refund transfer allowlist
+     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
+     * @param tokens Array of token addresses to configure (0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE, Constants.ETH, for native ETH)
+     * @param allowed Array of flags; true lets transferFundsToRefundWallet move the token, false stops it
+     * @custom:throws ArrayLengthMismatch If arrays have different lengths
+     * @custom:throws InvalidValue If any token is address(0)
+     */
+    function setRefundTransferAllowed(address[] calldata tokens, bool[] calldata allowed) external onlySettingsTimelock {
+        if (tokens.length != allowed.length) revert ArrayLengthMismatch();
+        SettlementDispatcherV2Storage storage $ = _getSettlementDispatcherV2Storage();
+        for (uint256 i = 0; i < tokens.length;) {
+            if (tokens[i] == address(0)) revert InvalidValue();
+            $.refundTransferAllowed[tokens[i]] = allowed[i];
+            emit RefundTransferAllowedSet(tokens[i], allowed[i]);
+            unchecked { ++i; }
+        }
+    }
+
+    /**
+     * @notice Returns whether transferFundsToRefundWallet may move a token
+     * @param token Address of the token to query (0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE, Constants.ETH, for native ETH)
+     * @return True if the token is on the refund transfer allowlist
+     */
+    function isRefundTransferAllowed(address token) external view returns (bool) {
+        return _getSettlementDispatcherV2Storage().refundTransferAllowed[token];
     }
 
     /**
@@ -550,49 +639,6 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     }
 
     /**
-     * @notice Quotes the LayerZero bridging fee for an async Frax redemption
-     * @param amount Amount of Frax USD to bridge
-     * @return fee MessagingFee struct with native and lzToken fees
-     * @custom:throws FraxConfigNotSet If fraxRemoteHop or fraxAsyncRedeemRecipient is not set
-     */
-    function quoteAsyncFraxRedeem(uint256 amount) external view returns (MessagingFee memory fee) {
-        SettlementDispatcherV2Storage storage $ = _getSettlementDispatcherV2Storage();
-        if ($.fraxRemoteHop == address(0) || $.fraxAsyncRedeemRecipient == address(0)) revert FraxConfigNotSet();
-        bytes32 _to = bytes32(uint256(uint160($.fraxAsyncRedeemRecipient)));
-        return IFraxRemoteHop($.fraxRemoteHop).quote($.fraxUsd, ETHEREUM_EID, _to, amount);
-    }
-
-    /**
-     * @notice Redeems Frax USD asynchronously by bridging cross-chain to Ethereum via RemoteHop (LayerZero OFT)
-     * @dev Only callable by addresses with SETTLEMENT_DISPATCHER_BRIDGER_ROLE. Requires ETH for LayerZero fees.
-     * @param amount Amount of Frax USD to bridge (must be a multiple of DUST_THRESHOLD)
-     * @custom:throws FraxConfigNotSet If fraxUsd, fraxRemoteHop, or fraxAsyncRedeemRecipient is not set
-     * @custom:throws InvalidValue If amount is zero
-     * @custom:throws AmountContainsDust If amount is not a multiple of DUST_THRESHOLD
-     * @custom:throws InsufficientBalance If dispatcher balance of Frax USD is less than amount
-     * @custom:throws InsufficientNativeFee If contract ETH balance is less than the LayerZero fee
-     */
-    function redeemFraxAsync(uint256 amount) external payable nonReentrant whenNotPaused onlyRole(SETTLEMENT_DISPATCHER_BRIDGER_ROLE) {
-        SettlementDispatcherV2Storage storage $ = _getSettlementDispatcherV2Storage();
-        address _fraxUsd = $.fraxUsd;
-        address _fraxRemoteHop = $.fraxRemoteHop;
-        address _recipient = $.fraxAsyncRedeemRecipient;
-        if (_fraxUsd == address(0) || _fraxRemoteHop == address(0) || _recipient == address(0)) revert FraxConfigNotSet();
-        if (amount == 0) revert InvalidValue();
-        if (amount % DUST_THRESHOLD != 0) revert AmountContainsDust();
-        if (IERC20(_fraxUsd).balanceOf(address(this)) < amount) revert InsufficientBalance();
-
-        bytes32 _to = bytes32(uint256(uint160(_recipient)));
-        MessagingFee memory fee = IFraxRemoteHop(_fraxRemoteHop).quote(_fraxUsd, ETHEREUM_EID, _to, amount);
-        if (address(this).balance < fee.nativeFee) revert InsufficientNativeFee();
-
-        IERC20(_fraxUsd).forceApprove(_fraxRemoteHop, amount);
-        IFraxRemoteHop(_fraxRemoteHop).sendOFT{ value: fee.nativeFee }(_fraxUsd, ETHEREUM_EID, _to, amount);
-
-        emit FraxAsyncRedeemed(amount, _recipient);
-    }
-
-    /**
      * @notice Requests redemption of a Midas token (e.g. Liquid Reserve) held by the dispatcher into an asset (e.g. USDC) via the Midas redemption vault.
      * The vault will send the asset to this contract once the redemption is processed.
      * @dev Only callable by addresses with SETTLEMENT_DISPATCHER_BRIDGER_ROLE. Uses redeemRequest; funds are sent to this contract when the vault processes the request.
@@ -622,11 +668,13 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
      * @dev Only callable by addresses with SETTLEMENT_DISPATCHER_BRIDGER_ROLE
      * @param asset Address of the token to transfer 
      * @param amount Amount of tokens to transfer
+     * @custom:throws RefundTransferNotAllowed If the asset is not on the refund transfer allowlist
      * @custom:throws RefundWalletNotSet If the refund wallet address is not set
      * @custom:throws CannotWithdrawZeroAmount If attempting to withdraw zero tokens or ETH
      * @custom:throws WithdrawFundsFailed If ETH transfer fails
      */
     function transferFundsToRefundWallet(address asset, uint256 amount) external nonReentrant onlyRole(SETTLEMENT_DISPATCHER_BRIDGER_ROLE) {
+        if (!_getSettlementDispatcherV2Storage().refundTransferAllowed[asset]) revert RefundTransferNotAllowed();
         address refundWallet = getRefundWallet();
         if (refundWallet == address(0)) revert RefundWalletNotSet();
         amount = _withdrawFunds(asset, refundWallet, amount);
@@ -771,15 +819,16 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Withdraws tokens or ETH from the contract
-     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE)
-     * @param token Address of the token to withdraw (address(0) for ETH)
+     * @dev Only callable by the role registry owner
+     * @param token Address of the token to withdraw (0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE, Constants.ETH, for native ETH)
      * @param recipient Address to receive the withdrawn funds
      * @param amount Amount to withdraw (0 to withdraw all)
      * @custom:throws InvalidValue If recipient is address(0)
      * @custom:throws CannotWithdrawZeroAmount If attempting to withdraw zero tokens or ETH
      * @custom:throws WithdrawFundsFailed If ETH transfer fails
+     * @custom:throws OnlyRoleRegistryOwner If msg.sender is not the role registry owner
      */
-    function withdrawFunds(address token, address recipient, uint256 amount) external nonReentrant onlyAdminTimelock {
+    function withdrawFunds(address token, address recipient, uint256 amount) external nonReentrant onlyRoleRegistryOwner {
         if (recipient == address(0)) revert InvalidValue();
         amount = _withdrawFunds(token, recipient, amount);
         emit FundsWithdrawn(token, amount, recipient);
@@ -880,13 +929,13 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Sets CCTP configuration for cross-chain USDC bridging
-     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE)
+     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole)
      * @param _tokenMessenger Address of the CCTP TokenMessenger contract
      * @param _destinationDomain CCTP destination domain (e.g. 0 for Ethereum)
      * @param _maxFee Maximum fee in burn token units (0 for standard transfer)
      * @param _minFinalityThreshold Minimum finality threshold for attestation
      */
-    function setCCTPConfig(address _tokenMessenger, uint32 _destinationDomain, uint256 _maxFee, uint32 _minFinalityThreshold) external onlyAdminTimelock {
+    function setCCTPConfig(address _tokenMessenger, uint32 _destinationDomain, uint256 _maxFee, uint32 _minFinalityThreshold) external onlySettingsTimelock {
         if (_tokenMessenger == address(0)) revert InvalidValue();
         SettlementDispatcherV2Storage storage $ = _getSettlementDispatcherV2Storage();
         $.cctpTokenMessenger = _tokenMessenger;
@@ -933,11 +982,11 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Sets settlement recipients for multiple tokens at once
-     * @dev Only callable by the operating timelock (ADMIN_TIMELOCK_ROLE). Each token can have a different recipient.
+     * @dev Only callable by the settings timelock (the role returned by settingsTimelockRole). Each token can have a different recipient.
      * @param tokens Array of token addresses to configure
      * @param recipients Array of recipient addresses corresponding to each token
      */
-    function setSettlementRecipients(address[] calldata tokens, address[] calldata recipients) external onlyAdminTimelock {
+    function setSettlementRecipients(address[] calldata tokens, address[] calldata recipients) external onlySettingsTimelock {
         if (tokens.length != recipients.length) revert ArrayLengthMismatch();
         SettlementDispatcherV2Storage storage $ = _getSettlementDispatcherV2Storage();
         for (uint256 i = 0; i < tokens.length;) {
