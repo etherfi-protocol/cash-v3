@@ -1,0 +1,8 @@
+{
+  "_note": "Robinhood Chain (chainId 4663) Asset Recovery deployment. Nothing is deployed yet. All three addresses are deterministic CREATE3 addresses and are pre-filled; the deploy scripts assert the proxies land here. RoleRegistry is the recovery RoleRegistry (owner = operating safe), the same address as on opBNB. Add TopUpV2Impl after DeployTopUpV2Impl runs. Wrapped native = WETH 0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73 (the WETH9 the Uniswap v3 contracts on this chain point to; confirm before deploying, it is fixed in the TopUp bytecode). LZ v2 EID 30416, endpoint 0x6F475642a6e85809B1c36Fa62763669b1b48DD5B (not the common 0x1a44 address).",
+  "addresses": {
+    "RoleRegistry": "0x2D604F9B049CB2722844d81C4002aC37324d2A76",
+    "TopUpSourceFactory": "0xF4e147Db314947fC1275a8CbB6Cde48c510cd8CF",
+    "AssetRecoveryDispatcher": "0x418e0af7c750Ba5cbffC5C2a8398591755926A29"
+  }
+}
