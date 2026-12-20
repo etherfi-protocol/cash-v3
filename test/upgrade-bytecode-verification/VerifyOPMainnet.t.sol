@@ -492,6 +492,9 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
     }
 
     function test_verifyBytecode_pending_CashModuleSetters() public {
+        // The role-regate 3CP ran and a later upgrade (3CP-796) replaced its setters, so this pin is superseded;
+        // test_verifyBytecode_CashModuleSetters checks the live setters.
+        vm.skip(cashModuleSettersImpl != OLD_SETTERS);
         address local = address(new CashModuleSetters(dataProviderProxy));
         _verify("pending CashModuleSetters", NEW_SETTERS, local);
     }
