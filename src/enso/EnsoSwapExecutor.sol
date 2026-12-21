@@ -10,11 +10,21 @@ contract EnsoSwapExecutor {
     using SafeERC20 for IERC20;
 
     address public immutable module = msg.sender;
+    bytes32 transient private authorization;
 
-    error OnlyModule();
+    error Unauthorized();
+    error IncorrectInputAmount();
 
-    function execute(address router, IERC20 input, uint256 amount, bytes calldata route) external payable {
-        if (msg.sender != module) revert OnlyModule();
+    /// @dev The module binds exactly one safe call in this transaction, including route and balance baseline.
+    function authorize(address safe, uint256 value, bytes32 callHash) external {
+        if (msg.sender != module) revert Unauthorized();
+        authorization = keccak256(abi.encode(safe, value, callHash));
+    }
+
+    function execute(address router, IERC20 input, uint256 amount, uint256 initial, bytes calldata route) external payable {
+        if (authorization != keccak256(abi.encode(msg.sender, msg.value, keccak256(msg.data)))) revert Unauthorized();
+        delete authorization;
+        if (input.balanceOf(address(this)) != initial + amount) revert IncorrectInputAmount();
         input.forceApprove(router, amount);
         Address.functionCallWithValue(router, route, msg.value);
         input.forceApprove(router, 0);

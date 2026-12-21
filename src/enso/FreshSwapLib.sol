@@ -3,6 +3,7 @@ pragma solidity ^0.8.28;
 
 import { EnsoSwapModule } from "./EnsoSwapModule.sol";
 import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
+import { Address } from "@openzeppelin/contracts/utils/Address.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { IEtherFiSafe } from "../interfaces/IEtherFiSafe.sol";
 import { EnsoSwapExecutor } from "./EnsoSwapExecutor.sol";
@@ -37,13 +38,9 @@ library FreshSwapLib {
 
     function dispatch(address safe, EnsoSwapExecutor executor, EnsoSwapModule.StoredSwap calldata swap, uint256 freshMinOut) external returns (uint256 amountOut) {
         IERC20 input = IERC20(swap.order.srcToken);
-        uint256 amount = swap.order.srcAmount;
         uint256 initial = input.balanceOf(address(executor));
-        _fundExecutor(safe, address(input), address(executor), amount);
-        if (input.balanceOf(address(executor)) != initial + amount) revert IncorrectInputAmount();
-
         uint256 beforeOut = _balanceOf(swap.order.dstToken, safe);
-        executor.execute{ value: msg.value }(swap.target, input, amount, swap.swapData);
+        _executeBatch(safe, executor, swap, initial);
         if (input.balanceOf(address(executor)) != initial) revert IncorrectInputAmount();
         uint256 afterOut = _balanceOf(swap.order.dstToken, safe);
         if (afterOut < beforeOut) revert InsufficientOutputAmount();
@@ -51,12 +48,18 @@ library FreshSwapLib {
         if (amountOut < swap.order.minOut || amountOut < freshMinOut) revert InsufficientOutputAmount();
     }
 
-    function _fundExecutor(address safe, address token, address executor, uint256 amount) internal {
-        address[] memory to = new address[](1);
-        uint256[] memory values = new uint256[](1);
-        bytes[] memory data = new bytes[](1);
-        to[0] = token;
-        data[0] = abi.encodeCall(IERC20.transfer, (executor, amount));
+    /// @dev The safe's post-op health check must run after the output arrives.
+    function _executeBatch(address safe, EnsoSwapExecutor executor, EnsoSwapModule.StoredSwap calldata swap, uint256 initial) private {
+        address[] memory to = new address[](2);
+        uint256[] memory values = new uint256[](2);
+        bytes[] memory data = new bytes[](2);
+        to[0] = swap.order.srcToken;
+        data[0] = abi.encodeCall(IERC20.transfer, (address(executor), swap.order.srcAmount));
+        to[1] = address(executor);
+        values[1] = msg.value;
+        data[1] = abi.encodeCall(EnsoSwapExecutor.execute, (swap.target, IERC20(to[0]), swap.order.srcAmount, initial, swap.swapData));
+        if (msg.value != 0) Address.sendValue(payable(safe), msg.value);
+        executor.authorize(safe, msg.value, keccak256(data[1]));
         IEtherFiSafe(safe).execTransactionFromModule(to, values, data);
     }
 

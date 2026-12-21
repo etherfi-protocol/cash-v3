@@ -8,8 +8,10 @@ import { CREATE3 } from "solady/utils/CREATE3.sol";
 
 import { UUPSProxy } from "../../src/UUPSProxy.sol";
 import { EtherFiDataProvider } from "../../src/data-provider/EtherFiDataProvider.sol";
+import { EnsoSwapExecutor } from "../../src/enso/EnsoSwapExecutor.sol";
 import { EnsoSwapModule } from "../../src/enso/EnsoSwapModule.sol";
 import { ICashModule, Mode, SafeData } from "../../src/interfaces/ICashModule.sol";
+import { IEtherFiSafe } from "../../src/interfaces/IEtherFiSafe.sol";
 import { IDebtManager } from "../../src/interfaces/IDebtManager.sol";
 import { ILendGateway } from "../../src/interfaces/ILendGateway.sol";
 import { CashVerificationLib } from "../../src/libraries/CashVerificationLib.sol";
@@ -164,6 +166,45 @@ contract EnsoSwapModuleTest is SafeTestSetup {
         route = abi.encodeCall(EnsoRouterStub.swapTo, (address(usdc), SRC_AMOUNT, order.dstToken, address(safe), MIN_OUT));
     }
 
+    function test_freshSwap_authorizationCannotBeStolenChangedOrReplayed() public {
+        _enableFresh();
+        // Keep authorization and execution in one transaction under Foundry's isolated test mode.
+        this.exerciseAuthorization();
+    }
+
+    function exerciseAuthorization() external {
+        EnsoSwapExecutor executor = module.freshSwapExecutor();
+        bytes memory route = _swapData(SRC_AMOUNT);
+        bytes32 callHash = keccak256(abi.encodeCall(EnsoSwapExecutor.execute, (address(ensoRouter), usdc, SRC_AMOUNT, 0, route)));
+        deal(address(usdc), address(executor), SRC_AMOUNT);
+        vm.expectRevert(EnsoSwapExecutor.Unauthorized.selector);
+        executor.authorize(address(this), 0, callHash);
+        vm.prank(address(module));
+        executor.authorize(address(safe), 0, callHash);
+        vm.expectRevert(EnsoSwapExecutor.Unauthorized.selector);
+        executor.execute(address(ensoRouter), usdc, SRC_AMOUNT, 0, route);
+
+        vm.startPrank(address(safe));
+        vm.expectRevert(EnsoSwapExecutor.Unauthorized.selector);
+        executor.execute(address(ensoRouter), usdc, SRC_AMOUNT, 0, _swapData(1));
+        executor.execute(address(ensoRouter), usdc, SRC_AMOUNT, 0, route);
+        vm.expectRevert(EnsoSwapExecutor.Unauthorized.selector);
+        executor.execute(address(ensoRouter), usdc, SRC_AMOUNT, 0, route);
+        vm.stopPrank();
+        assertEq(usdc.allowance(address(executor), address(ensoRouter)), 0);
+    }
+
+    function _expectSingleBatch(bytes memory route) internal {
+        address executor = address(module.freshSwapExecutor());
+        address[] memory to = new address[](2);
+        to[0] = address(usdc);
+        to[1] = executor;
+        bytes[] memory data = new bytes[](2);
+        data[0] = abi.encodeCall(IERC20.transfer, (executor, SRC_AMOUNT));
+        data[1] = abi.encodeCall(EnsoSwapExecutor.execute, (address(ensoRouter), usdc, SRC_AMOUNT, 0, route));
+        vm.expectCall(address(safe), abi.encodeCall(IEtherFiSafe.execTransactionFromModule, (to, new uint256[](2), data)));
+    }
+
     function test_freshSwap_onlyKeeperAfterDelayWithMatchingId() public {
         EnsoSwapModule.Order memory order = _freshOrder();
         assertFalse(module.freshSwapEligible(address(safe), address(usdc)));
@@ -187,6 +228,7 @@ contract EnsoSwapModuleTest is SafeTestSetup {
         module.executeFreshSwap(address(safe), bytes32(0), route, MIN_OUT);
         vm.expectRevert(EnsoSwapModule.InsufficientOutputAmount.selector);
         module.executeFreshSwap(address(safe), id, route, MIN_OUT + 1);
+        _expectSingleBatch(route);
         assertEq(module.executeFreshSwap(address(safe), id, route, MIN_OUT), MIN_OUT);
         vm.stopPrank();
 
