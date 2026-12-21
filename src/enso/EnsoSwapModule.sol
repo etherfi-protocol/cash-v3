@@ -243,11 +243,11 @@ contract EnsoSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySand
     }
 
     /// @notice Deploy once through the proxy so the executor authenticates the proxy as its only caller.
-    function initializeFreshSwapExecutor() external {
+    function initializeFreshSwapExecutor(address policy) external {
         _onlyAdminTimelock();
         EnsoSwapModuleStorage storage $ = _getEnsoSwapModuleStorage();
         if (address($.executor) != address(0)) revert InvalidInput();
-        $.executor = FreshSwapLib.deploy();
+        $.executor = FreshSwapLib.deploy(policy);
     }
 
     function freshSwapExecutor() public view returns (EnsoSwapExecutor) {
@@ -255,7 +255,9 @@ contract EnsoSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySand
     }
 
     function freshSwapEligible(address safe, address srcToken) external view returns (bool) {
-        return address(freshSwapExecutor()) != address(0) && srcToken != NATIVE_TOKEN && _requiresSolvencyHold(safe, srcToken);
+        if (srcToken == NATIVE_TOKEN || !_requiresSolvencyHold(safe, srcToken)) return false;
+        FreshSwapLib.requireConfigured(freshSwapExecutor());
+        return true;
     }
 
     /// @notice Authorize a held swap without disclosing or signing a route.

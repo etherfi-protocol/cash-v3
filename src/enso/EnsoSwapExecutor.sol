@@ -10,7 +10,14 @@ contract EnsoSwapExecutor {
     using SafeERC20 for IERC20;
 
     address public immutable module = msg.sender;
+    address public immutable policy;
+    bytes32 public immutable policyCodeHash;
     bytes32 transient private authorization;
+
+    constructor(address routePolicy) {
+        policy = routePolicy;
+        policyCodeHash = routePolicy.codehash;
+    }
 
     error Unauthorized();
     error IncorrectInputAmount();

@@ -7,22 +7,38 @@ import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { IEtherFiSafe } from "../interfaces/IEtherFiSafe.sol";
 import { EnsoSwapExecutor } from "./EnsoSwapExecutor.sol";
 
+/// @notice An independent validator must verify the entire route, including nested commands and spenders.
+/// @dev Return the exact context hash only after validating every operation. Unknown commands must fail.
+interface IFreshSwapPolicy {
+    function validate(address safe, address executor, EnsoSwapModule.StoredSwap calldata swap, uint256 freshMinOut) external view returns (bytes32);
+}
+
 /// @notice Linked to keep the upgrade within the EIP-170 runtime size limit.
 library FreshSwapLib {
     using MessageHashUtils for bytes32;
 
     bytes32 private constant REQUEST_FRESH_SWAP_SIG = keccak256("EnsoSwapModule.requestFreshSwap");
 
+    error MissingConfig();
+    error UnverifiedRoute();
     error InvalidSignatures();
     error InvalidNativeFee();
     error IncorrectInputAmount();
     error InsufficientOutputAmount();
 
-    function deploy() external returns (EnsoSwapExecutor) {
-        return new EnsoSwapExecutor();
+    function deploy(address policy) external returns (EnsoSwapExecutor) {
+        if (policy.code.length == 0) revert MissingConfig();
+        return new EnsoSwapExecutor(policy);
+    }
+
+    function requireConfigured(EnsoSwapExecutor executor) public view returns (address policy) {
+        if (address(executor).code.length == 0) revert MissingConfig();
+        policy = executor.policy();
+        if (policy.code.length == 0 || policy.codehash != executor.policyCodeHash()) revert MissingConfig();
     }
 
     function store(EnsoSwapModule.EnsoSwapModuleStorage storage $, address safe, EnsoSwapModule.Order calldata order, uint256 nativeFee, address[] calldata signers, bytes[] calldata signatures) external returns (bytes32 swapId) {
+        requireConfigured($.executor);
         // A refunded native fee could inflate the measured native-token output.
         if (nativeFee != 0) revert InvalidNativeFee();
         uint256 nonce = IEtherFiSafe(safe).useNonce();
@@ -39,6 +55,10 @@ library FreshSwapLib {
     }
 
     function dispatch(address safe, EnsoSwapExecutor executor, EnsoSwapModule.StoredSwap calldata swap, uint256 freshMinOut) external returns (uint256 amountOut) {
+        IFreshSwapPolicy policy = IFreshSwapPolicy(requireConfigured(executor));
+        bytes32 expected = keccak256(abi.encode(block.chainid, address(this), safe, executor, swap, freshMinOut));
+        if (policy.validate(safe, address(executor), swap, freshMinOut) != expected) revert UnverifiedRoute();
+
         IERC20 input = IERC20(swap.order.srcToken);
         uint256 initial = input.balanceOf(address(executor));
         uint256 beforeOut = _balanceOf(swap.order.dstToken, safe);

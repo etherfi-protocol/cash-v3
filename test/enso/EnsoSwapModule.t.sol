@@ -8,6 +8,7 @@ import { CREATE3 } from "solady/utils/CREATE3.sol";
 
 import { UUPSProxy } from "../../src/UUPSProxy.sol";
 import { EtherFiDataProvider } from "../../src/data-provider/EtherFiDataProvider.sol";
+import { FreshSwapLib, IFreshSwapPolicy } from "../../src/enso/FreshSwapLib.sol";
 import { EnsoSwapExecutor } from "../../src/enso/EnsoSwapExecutor.sol";
 import { EnsoSwapModule } from "../../src/enso/EnsoSwapModule.sol";
 import { ICashModule, Mode, SafeData } from "../../src/interfaces/ICashModule.sol";
@@ -56,6 +57,22 @@ contract EnsoRouterStub {
     }
 
     receive() external payable { }
+}
+
+/// @dev Test-only validator for the router stub's single fixed-format swapTo call.
+contract StubSwapPolicy is IFreshSwapPolicy {
+    address immutable router;
+
+    constructor(address stub) {
+        router = stub;
+    }
+
+    function validate(address safe, address executor, EnsoSwapModule.StoredSwap calldata swap, uint256 freshMinOut) external view returns (bytes32) {
+        if (swap.target != router || swap.swapData.length != 164 || bytes4(swap.swapData[:4]) != EnsoRouterStub.swapTo.selector) return 0;
+        (address input, uint256 amount, address output, address receiver,) = abi.decode(swap.swapData[4:], (address, uint256, address, address, uint256));
+        if (input != swap.order.srcToken || amount != swap.order.srcAmount || output != swap.order.dstToken || receiver != safe) return 0;
+        return keccak256(abi.encode(block.chainid, msg.sender, safe, executor, swap, freshMinOut));
+    }
 }
 
 /// @dev Pre-upgrade layout and ABI. Only used to seed an existing held order through the proxy.
@@ -141,8 +158,9 @@ contract EnsoSwapModuleTest is SafeTestSetup {
     }
 
     function _enableFresh() internal {
+        StubSwapPolicy policy = new StubSwapPolicy(address(ensoRouter));
         vm.prank(moduleAdmin);
-        module.initializeFreshSwapExecutor();
+        module.initializeFreshSwapExecutor(address(policy));
         vm.prank(owner);
         roleRegistry.grantRole(keccak256("ENSO_SWAP_EXECUTOR_ROLE"), keeper);
     }
@@ -204,9 +222,41 @@ contract EnsoSwapModuleTest is SafeTestSetup {
         vm.expectCall(address(safe), abi.encodeCall(IEtherFiSafe.execTransactionFromModule, (to, new uint256[](2), data)));
     }
 
+    function test_freshSwap_failsClosedWithoutPolicyOrWhenCodeChanges() public {
+        vm.prank(moduleAdmin);
+        vm.expectRevert(EnsoSwapModule.MissingConfig.selector);
+        module.initializeFreshSwapExecutor(address(0));
+        vm.prank(moduleAdmin);
+        vm.expectRevert(EnsoSwapModule.MissingConfig.selector);
+        module.initializeFreshSwapExecutor(keeper);
+        (bytes32 id, bytes memory route) = _requestFresh(_freshOrder());
+        _warpPastDelay();
+        address policy = module.freshSwapExecutor().policy();
+        vm.etch(policy, hex"00");
+        vm.expectRevert(EnsoSwapModule.MissingConfig.selector);
+        module.freshSwapEligible(address(safe), address(usdc));
+        vm.prank(keeper);
+        vm.expectRevert(EnsoSwapModule.MissingConfig.selector);
+        module.executeFreshSwap(address(safe), id, route, MIN_OUT);
+        assertEq(module.getSwap(address(safe)).swapId, id);
+        assertEq(ensoRouter.callCount(), 0);
+    }
+
+    function test_freshSwap_rejectsUnverifiedRouteBeforeFunding() public {
+        (bytes32 id, bytes memory route) = _requestFresh(_freshOrder());
+        _warpPastDelay();
+        vm.prank(keeper);
+        vm.expectRevert(FreshSwapLib.UnverifiedRoute.selector);
+        module.executeFreshSwap(address(safe), id, bytes.concat(route, hex"00"), MIN_OUT);
+        assertEq(usdc.balanceOf(address(safe)), SRC_AMOUNT);
+        assertEq(ensoRouter.callCount(), 0);
+        assertEq(module.getSwap(address(safe)).swapId, id);
+    }
+
     function test_freshSwap_onlyKeeperAfterDelayWithMatchingId() public {
         EnsoSwapModule.Order memory order = _freshOrder();
-        assertFalse(module.freshSwapEligible(address(safe), address(usdc)));
+        vm.expectRevert(EnsoSwapModule.MissingConfig.selector);
+        module.freshSwapEligible(address(safe), address(usdc));
         (bytes32 id, bytes memory route) = _requestFresh(order);
         assertTrue(module.freshSwapEligible(address(safe), address(usdc)));
         EnsoSwapModule.StoredSwap memory stored = module.getSwap(address(safe));
@@ -248,10 +298,10 @@ contract EnsoSwapModuleTest is SafeTestSetup {
 
         vm.startPrank(keeper);
         bytes memory route = abi.encodeCall(EnsoRouterStub.swapTo, (address(other), SRC_AMOUNT, order.dstToken, address(safe), MIN_OUT));
-        vm.expectRevert();
+        vm.expectRevert(FreshSwapLib.UnverifiedRoute.selector);
         module.executeFreshSwap(address(safe), id, route, MIN_OUT);
         route = abi.encodeCall(EnsoRouterStub.swapTo, (address(usdc), SRC_AMOUNT - 1, order.dstToken, address(safe), MIN_OUT));
-        vm.expectRevert(EnsoSwapModule.IncorrectInputAmount.selector);
+        vm.expectRevert(FreshSwapLib.UnverifiedRoute.selector);
         module.executeFreshSwap(address(safe), id, route, MIN_OUT);
         route = abi.encodeCall(EnsoRouterStub.swapTo, (address(usdc), SRC_AMOUNT, order.dstToken, address(safe), MIN_OUT - 1));
         vm.expectRevert(EnsoSwapModule.InsufficientOutputAmount.selector);
