@@ -12,7 +12,7 @@ Fresh routing is opt-in. The existing request and execute functions keep the sig
 
 ## Execution
 
-Use `freshSwapEligible(safe, srcToken)` before signing. Supply the exact native fee at execution. Quote the pinned `getSwap(safe).target` with the executor as sender and the safe as receiver. Recheck the stored ID, mode, router, source restrictions and fee. Simulate the full call from the authorized keeper immediately before sending. On failure keep the hold and requote until expiry. The signed floor and fresh floor both apply. Timing, minimum and assets remain visible on chain.
+Use `freshSwapEligible(safe, srcToken)` before signing. Sign a zero native fee and send no value at execution. Fresh swaps reject nonzero fees. Quote the pinned `getSwap(safe).target` with the executor as sender and the safe as receiver. Recheck the stored ID, mode, router, source restrictions and fee. Simulate the full call from the authorized keeper immediately before sending. On failure keep the hold and requote until expiry. The signed floor and fresh floor both apply. Timing, minimum and assets remain visible on chain.
 
 ## Rollback
 

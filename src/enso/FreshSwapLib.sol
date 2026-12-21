@@ -3,7 +3,6 @@ pragma solidity ^0.8.28;
 
 import { EnsoSwapModule } from "./EnsoSwapModule.sol";
 import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
-import { Address } from "@openzeppelin/contracts/utils/Address.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { IEtherFiSafe } from "../interfaces/IEtherFiSafe.sol";
 import { EnsoSwapExecutor } from "./EnsoSwapExecutor.sol";
@@ -15,6 +14,7 @@ library FreshSwapLib {
     bytes32 private constant REQUEST_FRESH_SWAP_SIG = keccak256("EnsoSwapModule.requestFreshSwap");
 
     error InvalidSignatures();
+    error InvalidNativeFee();
     error IncorrectInputAmount();
     error InsufficientOutputAmount();
 
@@ -23,6 +23,8 @@ library FreshSwapLib {
     }
 
     function store(EnsoSwapModule.EnsoSwapModuleStorage storage $, address safe, EnsoSwapModule.Order calldata order, uint256 nativeFee, address[] calldata signers, bytes[] calldata signatures) external returns (bytes32 swapId) {
+        // A refunded native fee could inflate the measured native-token output.
+        if (nativeFee != 0) revert InvalidNativeFee();
         uint256 nonce = IEtherFiSafe(safe).useNonce();
         address target = $.ensoRouter;
         bytes32 digest = _freshDigest(safe, order, nonce, target, nativeFee);
@@ -56,10 +58,8 @@ library FreshSwapLib {
         to[0] = swap.order.srcToken;
         data[0] = abi.encodeCall(IERC20.transfer, (address(executor), swap.order.srcAmount));
         to[1] = address(executor);
-        values[1] = msg.value;
         data[1] = abi.encodeCall(EnsoSwapExecutor.execute, (swap.target, IERC20(to[0]), swap.order.srcAmount, initial, swap.swapData));
-        if (msg.value != 0) Address.sendValue(payable(safe), msg.value);
-        executor.authorize(safe, msg.value, keccak256(data[1]));
+        executor.authorize(safe, 0, keccak256(data[1]));
         IEtherFiSafe(safe).execTransactionFromModule(to, values, data);
     }
 

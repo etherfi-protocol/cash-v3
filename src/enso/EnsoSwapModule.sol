@@ -267,7 +267,6 @@ contract EnsoSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySand
         if (address($.executor) == address(0)) revert MissingConfig();
         bytes32 swapId = FreshSwapLib.store($, safe, order, nativeFee, signers, signatures);
         _emitSwapRequested(safe, swapId, order);
-        if (nativeFee != 0) emit NativeFeeRequested(safe, swapId, nativeFee);
         cashModule.requestWithdrawalByModule(safe, order.srcToken, order.srcAmount);
     }
 

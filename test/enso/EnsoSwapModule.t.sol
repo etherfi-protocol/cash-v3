@@ -38,8 +38,7 @@ contract EnsoRouterStub {
         callCount++;
     }
 
-    function swapTo(address srcToken, uint256 srcAmount, address dstToken, address recipient, uint256 dstAmount) external payable {
-        lastValue = msg.value;
+    function swapTo(address srcToken, uint256 srcAmount, address dstToken, address recipient, uint256 dstAmount) external {
         lastCaller = msg.sender;
         IERC20(srcToken).transferFrom(msg.sender, address(this), srcAmount);
         IERC20(dstToken).transfer(recipient, dstAmount);
@@ -262,26 +261,31 @@ contract EnsoSwapModuleTest is SafeTestSetup {
         assertEq(module.getSwap(address(safe)).swapId, id);
     }
 
-    function test_freshSwap_bindsFeeAndRouter() public {
+    function test_freshSwap_rejectsNonzeroFeeEvenWhenSigned() public {
         _enableFresh();
         EnsoSwapModule.Order memory order = _freshOrder();
+        order.dstToken = NATIVE_TOKEN;
         bytes32 digest = keccak256(abi.encodePacked(keccak256("EnsoSwapModule.requestFreshSwap"), block.chainid, address(module), safe.nonce(), address(safe), abi.encode(order), module.getEnsoRouter(), NATIVE_FEE)).toEthSignedMessageHash();
         (address[] memory signers, bytes[] memory signatures) = _twoSig(digest);
+        vm.expectRevert(EnsoSwapModule.InvalidNativeFee.selector);
+        module.requestFreshSwap(address(safe), order, NATIVE_FEE, signers, signatures);
         vm.expectRevert(EnsoSwapModule.InvalidSignatures.selector);
         module.requestFreshSwap(address(safe), order, 0, signers, signatures);
-        module.requestFreshSwap(address(safe), order, NATIVE_FEE, signers, signatures);
-        bytes32 id = module.getSwap(address(safe)).swapId;
-        bytes memory route = abi.encodeCall(EnsoRouterStub.swapTo, (address(usdc), SRC_AMOUNT, order.dstToken, address(safe), MIN_OUT));
+    }
+
+    function test_freshSwap_rejectsUnexpectedExecutionValueAndPinsRouter() public {
+        EnsoSwapModule.Order memory order = _freshOrder();
+        (bytes32 id, bytes memory route) = _requestFresh(order);
         vm.prank(moduleAdmin);
         module.setEnsoRouter(address(0x1234));
         _warpPastDelay();
         deal(keeper, NATIVE_FEE);
         vm.startPrank(keeper);
         vm.expectRevert(EnsoSwapModule.InvalidNativeFee.selector);
-        module.executeFreshSwap(address(safe), id, route, MIN_OUT);
         module.executeFreshSwap{ value: NATIVE_FEE }(address(safe), id, route, MIN_OUT);
+        module.executeFreshSwap(address(safe), id, route, MIN_OUT);
         vm.stopPrank();
-        assertEq(ensoRouter.lastValue(), NATIVE_FEE);
+        assertEq(ensoRouter.pulled(), SRC_AMOUNT);
     }
 
     function test_freshSwap_expiryReleasesHold() public {
