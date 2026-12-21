@@ -36,7 +36,8 @@ contract EnsoRouterStub {
         callCount++;
     }
 
-    function swapTo(address srcToken, uint256 srcAmount, address dstToken, address recipient, uint256 dstAmount) external {
+    function swapTo(address srcToken, uint256 srcAmount, address dstToken, address recipient, uint256 dstAmount) external payable {
+        lastValue = msg.value;
         lastCaller = msg.sender;
         IERC20(srcToken).transferFrom(msg.sender, address(this), srcAmount);
         IERC20(dstToken).transfer(recipient, dstAmount);
@@ -104,6 +105,145 @@ contract EnsoSwapModuleTest is SafeTestSetup {
         _configureModules(mods, shouldWhitelist, setupData);
 
         deal(address(usdc), address(safe), SRC_AMOUNT);
+    }
+
+    function _enableFresh() internal {
+        vm.prank(moduleAdmin);
+        module.initializeFreshSwapExecutor();
+        vm.prank(owner);
+        roleRegistry.grantRole(keccak256("ENSO_SWAP_EXECUTOR_ROLE"), keeper);
+    }
+
+    function _freshOrder() internal returns (EnsoSwapModule.Order memory order) {
+        order = _baseOrder();
+        order.dstChainId = block.chainid;
+        order.recipient = address(safe);
+        MockERC20 dst = new MockERC20("Output", "OUT", 18);
+        dst.mint(address(ensoRouter), MIN_OUT * 2);
+        order.dstToken = address(dst);
+    }
+
+    function _requestFresh(EnsoSwapModule.Order memory order) internal returns (bytes32 id, bytes memory route) {
+        _enableFresh();
+        bytes32 digest = keccak256(abi.encodePacked(keccak256("EnsoSwapModule.requestFreshSwap"), block.chainid, address(module), safe.nonce(), address(safe), abi.encode(order), module.getEnsoRouter(), uint256(0))).toEthSignedMessageHash();
+        (address[] memory signers, bytes[] memory signatures) = _twoSig(digest);
+        id = _expectedSwapId(order, safe.nonce());
+        module.requestFreshSwap(address(safe), order, 0, signers, signatures);
+        route = abi.encodeCall(EnsoRouterStub.swapTo, (address(usdc), SRC_AMOUNT, order.dstToken, address(safe), MIN_OUT));
+    }
+
+    function test_freshSwap_onlyKeeperAfterDelayWithMatchingId() public {
+        EnsoSwapModule.Order memory order = _freshOrder();
+        assertFalse(module.freshSwapEligible(address(safe), address(usdc)));
+        (bytes32 id, bytes memory route) = _requestFresh(order);
+        assertTrue(module.freshSwapEligible(address(safe), address(usdc)));
+        EnsoSwapModule.StoredSwap memory stored = module.getSwap(address(safe));
+        assertEq(stored.swapData.length, 0);
+        assertEq(stored.mode, 1);
+        assertTrue(stored.hasWithdrawalHold);
+
+        vm.expectRevert(EnsoSwapModule.WrongSwapMode.selector);
+        module.executeSwap(address(safe));
+        vm.expectRevert(EnsoSwapModule.UnauthorizedExecutor.selector);
+        module.executeFreshSwap(address(safe), id, route, MIN_OUT);
+
+        vm.startPrank(keeper);
+        vm.expectRevert(EnsoSwapModule.WithdrawalDelayNotElapsed.selector);
+        module.executeFreshSwap(address(safe), id, route, MIN_OUT);
+        _warpPastDelay();
+        vm.expectRevert(EnsoSwapModule.UnexpectedSwapId.selector);
+        module.executeFreshSwap(address(safe), bytes32(0), route, MIN_OUT);
+        vm.expectRevert(EnsoSwapModule.InsufficientOutputAmount.selector);
+        module.executeFreshSwap(address(safe), id, route, MIN_OUT + 1);
+        assertEq(module.executeFreshSwap(address(safe), id, route, MIN_OUT), MIN_OUT);
+        vm.stopPrank();
+
+        assertEq(ensoRouter.lastCaller(), address(module.freshSwapExecutor()));
+        assertEq(usdc.allowance(address(module.freshSwapExecutor()), address(ensoRouter)), 0);
+        assertEq(IERC20(order.dstToken).balanceOf(address(safe)), MIN_OUT);
+        assertEq(module.getOrder(address(safe)).srcToken, address(0));
+    }
+
+    function test_freshSwap_rejectsOtherInputPartialSpendAndSignedFloorViolation() public {
+        EnsoSwapModule.Order memory order = _freshOrder();
+        (bytes32 id,) = _requestFresh(order);
+        _warpPastDelay();
+        MockERC20 other = new MockERC20("Other", "OTHER", 18);
+        other.mint(address(safe), SRC_AMOUNT);
+        vm.prank(address(safe));
+        other.approve(address(ensoRouter), SRC_AMOUNT);
+
+        vm.startPrank(keeper);
+        bytes memory route = abi.encodeCall(EnsoRouterStub.swapTo, (address(other), SRC_AMOUNT, order.dstToken, address(safe), MIN_OUT));
+        vm.expectRevert();
+        module.executeFreshSwap(address(safe), id, route, MIN_OUT);
+        route = abi.encodeCall(EnsoRouterStub.swapTo, (address(usdc), SRC_AMOUNT - 1, order.dstToken, address(safe), MIN_OUT));
+        vm.expectRevert(EnsoSwapModule.IncorrectInputAmount.selector);
+        module.executeFreshSwap(address(safe), id, route, MIN_OUT);
+        route = abi.encodeCall(EnsoRouterStub.swapTo, (address(usdc), SRC_AMOUNT, order.dstToken, address(safe), MIN_OUT - 1));
+        vm.expectRevert(EnsoSwapModule.InsufficientOutputAmount.selector);
+        module.executeFreshSwap(address(safe), id, route, MIN_OUT - 1);
+        vm.stopPrank();
+        assertEq(other.balanceOf(address(safe)), SRC_AMOUNT);
+        assertEq(module.getSwap(address(safe)).swapId, id);
+    }
+
+    function test_freshSwap_bindsFeeAndRouter() public {
+        _enableFresh();
+        EnsoSwapModule.Order memory order = _freshOrder();
+        bytes32 digest = keccak256(abi.encodePacked(keccak256("EnsoSwapModule.requestFreshSwap"), block.chainid, address(module), safe.nonce(), address(safe), abi.encode(order), module.getEnsoRouter(), NATIVE_FEE)).toEthSignedMessageHash();
+        (address[] memory signers, bytes[] memory signatures) = _twoSig(digest);
+        vm.expectRevert(EnsoSwapModule.InvalidSignatures.selector);
+        module.requestFreshSwap(address(safe), order, 0, signers, signatures);
+        module.requestFreshSwap(address(safe), order, NATIVE_FEE, signers, signatures);
+        bytes32 id = module.getSwap(address(safe)).swapId;
+        bytes memory route = abi.encodeCall(EnsoRouterStub.swapTo, (address(usdc), SRC_AMOUNT, order.dstToken, address(safe), MIN_OUT));
+        vm.prank(moduleAdmin);
+        module.setEnsoRouter(address(0x1234));
+        _warpPastDelay();
+        deal(keeper, NATIVE_FEE);
+        vm.startPrank(keeper);
+        vm.expectRevert(EnsoSwapModule.InvalidNativeFee.selector);
+        module.executeFreshSwap(address(safe), id, route, MIN_OUT);
+        module.executeFreshSwap{ value: NATIVE_FEE }(address(safe), id, route, MIN_OUT);
+        vm.stopPrank();
+        assertEq(ensoRouter.lastValue(), NATIVE_FEE);
+    }
+
+    function test_freshSwap_expiryReleasesHold() public {
+        EnsoSwapModule.Order memory order = _freshOrder();
+        (bytes32 id, bytes memory route) = _requestFresh(order);
+        vm.warp(order.deadline + 1);
+        vm.prank(keeper);
+        vm.expectRevert(EnsoSwapModule.OrderExpired.selector);
+        module.executeFreshSwap(address(safe), id, route, MIN_OUT);
+        module.cancelExpiredSwap(address(safe));
+        assertEq(module.getOrder(address(safe)).srcToken, address(0));
+        assertEq(cashModule.getData(address(safe)).pendingWithdrawalRequest.recipient, address(0));
+    }
+
+    function test_freshSwap_cannotReplaceLegacyRoute() public {
+        _request(_baseOrder());
+        _enableFresh();
+        _warpPastDelay();
+        EnsoSwapModule.StoredSwap memory stored = module.getSwap(address(safe));
+        assertEq(stored.mode, 0);
+        vm.prank(keeper);
+        vm.expectRevert(EnsoSwapModule.WrongSwapMode.selector);
+        module.executeFreshSwap(address(safe), stored.swapId, _swapData(1), MIN_OUT);
+        _executeAsKeeper();
+        assertEq(ensoRouter.pulled(), SRC_AMOUNT);
+    }
+
+    function test_freshSwap_rejectsLegacySignatureAndCrossChain() public {
+        _enableFresh();
+        EnsoSwapModule.Order memory order = _freshOrder();
+        (address[] memory signers, bytes[] memory sigs) = _signRequest(order, _swapData(SRC_AMOUNT));
+        vm.expectRevert(EnsoSwapModule.InvalidSignatures.selector);
+        module.requestFreshSwap(address(safe), order, 0, signers, sigs);
+        order.dstChainId = DST_CHAIN;
+        vm.expectRevert(ModuleBase.InvalidInput.selector);
+        module.requestFreshSwap(address(safe), order, 0, signers, sigs);
     }
 
     // ---- Admin setter ----

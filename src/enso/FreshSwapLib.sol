@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.28;
+
+import { EnsoSwapModule } from "./EnsoSwapModule.sol";
+import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
+import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import { IEtherFiSafe } from "../interfaces/IEtherFiSafe.sol";
+import { EnsoSwapExecutor } from "./EnsoSwapExecutor.sol";
+
+/// @notice Linked to keep the upgrade within the EIP-170 runtime size limit.
+library FreshSwapLib {
+    using MessageHashUtils for bytes32;
+
+    bytes32 private constant REQUEST_FRESH_SWAP_SIG = keccak256("EnsoSwapModule.requestFreshSwap");
+
+    error InvalidSignatures();
+    error IncorrectInputAmount();
+    error InsufficientOutputAmount();
+
+    function deploy() external returns (EnsoSwapExecutor) {
+        return new EnsoSwapExecutor();
+    }
+
+    function store(EnsoSwapModule.EnsoSwapModuleStorage storage $, address safe, EnsoSwapModule.Order calldata order, uint256 nativeFee, address[] calldata signers, bytes[] calldata signatures) external returns (bytes32 swapId) {
+        uint256 nonce = IEtherFiSafe(safe).useNonce();
+        address target = $.ensoRouter;
+        bytes32 digest = _freshDigest(safe, order, nonce, target, nativeFee);
+        if (!IEtherFiSafe(safe).checkSignatures(digest, signers, signatures)) revert InvalidSignatures();
+
+        swapId = keccak256(abi.encode(block.chainid, address(this), safe, nonce, order));
+        $.swaps[safe] = EnsoSwapModule.StoredSwap({ order: order, swapData: "", swapId: swapId, target: target, nativeFee: nativeFee, hasWithdrawalHold: true, mode: 1 });
+    }
+
+    function _freshDigest(address safe, EnsoSwapModule.Order calldata order, uint256 nonce, address target, uint256 nativeFee) internal view returns (bytes32) {
+        return keccak256(abi.encodePacked(REQUEST_FRESH_SWAP_SIG, block.chainid, address(this), nonce, safe, abi.encode(order), target, nativeFee)).toEthSignedMessageHash();
+    }
+
+    function dispatch(address safe, EnsoSwapExecutor executor, EnsoSwapModule.StoredSwap calldata swap, uint256 freshMinOut) external returns (uint256 amountOut) {
+        IERC20 input = IERC20(swap.order.srcToken);
+        uint256 amount = swap.order.srcAmount;
+        uint256 initial = input.balanceOf(address(executor));
+        _fundExecutor(safe, address(input), address(executor), amount);
+        if (input.balanceOf(address(executor)) != initial + amount) revert IncorrectInputAmount();
+
+        uint256 beforeOut = _balanceOf(swap.order.dstToken, safe);
+        executor.execute{ value: msg.value }(swap.target, input, amount, swap.swapData);
+        if (input.balanceOf(address(executor)) != initial) revert IncorrectInputAmount();
+        uint256 afterOut = _balanceOf(swap.order.dstToken, safe);
+        if (afterOut < beforeOut) revert InsufficientOutputAmount();
+        amountOut = afterOut - beforeOut;
+        if (amountOut < swap.order.minOut || amountOut < freshMinOut) revert InsufficientOutputAmount();
+    }
+
+    function _fundExecutor(address safe, address token, address executor, uint256 amount) internal {
+        address[] memory to = new address[](1);
+        uint256[] memory values = new uint256[](1);
+        bytes[] memory data = new bytes[](1);
+        to[0] = token;
+        data[0] = abi.encodeCall(IERC20.transfer, (executor, amount));
+        IEtherFiSafe(safe).execTransactionFromModule(to, values, data);
+    }
+
+    function _balanceOf(address token, address account) private view returns (uint256) {
+        if (token == 0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE) return account.balance;
+        return IERC20(token).balanceOf(account);
+    }
+}
