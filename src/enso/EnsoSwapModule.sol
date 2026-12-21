@@ -256,8 +256,7 @@ contract EnsoSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySand
 
     function freshSwapEligible(address safe, address srcToken) external view returns (bool) {
         if (srcToken == NATIVE_TOKEN || !_requiresSolvencyHold(safe, srcToken)) return false;
-        FreshSwapLib.requireConfigured(freshSwapExecutor());
-        return true;
+        return FreshSwapLib.supportsInput(freshSwapExecutor(), srcToken);
     }
 
     /// @notice Authorize a held swap without disclosing or signing a route.
@@ -266,7 +265,6 @@ contract EnsoSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySand
         if (order.dstChainId != block.chainid || order.recipient != safe || order.srcToken == order.dstToken || order.srcToken == NATIVE_TOKEN) revert InvalidInput();
         if (!_requiresSolvencyHold(safe, order.srcToken)) revert InvalidInput();
         EnsoSwapModuleStorage storage $ = _getEnsoSwapModuleStorage();
-        if (address($.executor) == address(0)) revert MissingConfig();
         bytes32 swapId = FreshSwapLib.store($, safe, order, nativeFee, signers, signatures);
         _emitSwapRequested(safe, swapId, order);
         cashModule.requestWithdrawalByModule(safe, order.srcToken, order.srcAmount);

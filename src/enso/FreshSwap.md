@@ -25,3 +25,15 @@ Use `freshSwapEligible(safe, srcToken)` before signing. Sign a zero native fee a
 ## Rollback
 
 Disable new fresh quotes. Wait for cached signatures to expire and drain every outstanding mode 1 order through execution or cancellation. Reconcile active orders against on-chain state. Only then revoke the role or roll back the implementation. A legacy implementation cannot dispatch mode 1 and may leave the appended mode byte behind when clearing storage.
+
+## Keeper trust and supported inputs
+
+The signer authorizes the order and pinned router. The keeper chooses timing within the allowed window, the route and the fresh minimum. On chain the keeper can choose a fresh minimum as low as one unit. The signed minimum remains binding, but a tighter backend slippage rule, best execution, off-chain fees and availability are not guaranteed by the module. Audit the keeper, its role membership, simulation and quote source separately. The independent policy must constrain fees and recipients even for a compromised keeper.
+
+The pinned policy must implement `supportsInput(address)` using an audited, chain-specific allowlist. Reject unknown inputs, fee-on-transfer tokens, rebasing or share-based balances with rounding, and any token with unverified upgrade or callback behavior. Check exact debits and credits for both transfer legs and audit output behavior in route validation. Never use a balance tolerance or spend existing executor dust. A false result makes that input ineligible before signing. A false result does not prove that no hold applies. Before signing a legacy route, the backend must independently check the hold and apply the existing held-order slippage rules. A missing or invalid policy must prevent fresh signing. Recheck compatibility at execution and cancel if support is lost.
+
+## Emergency response and replacement
+
+Immediately stop new quotes and keeper broadcasts on suspected compromise. Revoke compromised executor roles through the existing registry. If pending signatures or the policy itself are unsafe, use the existing module pause, which also interrupts legacy requests and executions. Both cancellation methods remain callable while paused. Use signed `cancelSwap` or permissionless `cancelExpiredSwap` strictly after the deadline. Confirm the hold and stored order are cleared for every safe.
+
+There is no policy setter or executor reset. A policy change requires a separately audited governance upgrade with a fresh executor and migration, or a new module deployment. Do not edit the existing storage slot manually. Before activation, drain orders and wait out signed requests since the signature binds the module and router but does not bind the policy address. Recheck the new code hashes, input list, roles and fork behavior before resuming.

@@ -10,6 +10,9 @@ import { EnsoSwapExecutor } from "./EnsoSwapExecutor.sol";
 /// @notice An independent validator must verify the entire route, including nested commands and spenders.
 /// @dev Return the exact context hash only after validating every operation. Unknown commands must fail.
 interface IFreshSwapPolicy {
+    /// @dev Only approve audited exact-transfer tokens. Reject rounding, rebasing and transfer fees.
+    function supportsInput(address token) external view returns (bool);
+
     function validate(address safe, address executor, EnsoSwapModule.StoredSwap calldata swap, uint256 freshMinOut) external view returns (bytes32);
 }
 
@@ -21,6 +24,7 @@ library FreshSwapLib {
 
     error MissingConfig();
     error UnverifiedRoute();
+    error UnsupportedFreshInput();
     error InvalidSignatures();
     error InvalidNativeFee();
     error IncorrectInputAmount();
@@ -37,8 +41,12 @@ library FreshSwapLib {
         if (policy.code.length == 0 || policy.codehash != executor.policyCodeHash()) revert MissingConfig();
     }
 
+    function supportsInput(EnsoSwapExecutor executor, address token) public view returns (bool) {
+        return IFreshSwapPolicy(requireConfigured(executor)).supportsInput(token);
+    }
+
     function store(EnsoSwapModule.EnsoSwapModuleStorage storage $, address safe, EnsoSwapModule.Order calldata order, uint256 nativeFee, address[] calldata signers, bytes[] calldata signatures) external returns (bytes32 swapId) {
-        requireConfigured($.executor);
+        if (!supportsInput($.executor, order.srcToken)) revert UnsupportedFreshInput();
         // A refunded native fee could inflate the measured native-token output.
         if (nativeFee != 0) revert InvalidNativeFee();
         uint256 nonce = IEtherFiSafe(safe).useNonce();
@@ -56,6 +64,7 @@ library FreshSwapLib {
 
     function dispatch(address safe, EnsoSwapExecutor executor, EnsoSwapModule.StoredSwap calldata swap, uint256 freshMinOut) external returns (uint256 amountOut) {
         IFreshSwapPolicy policy = IFreshSwapPolicy(requireConfigured(executor));
+        if (!policy.supportsInput(swap.order.srcToken)) revert UnsupportedFreshInput();
         bytes32 expected = keccak256(abi.encode(block.chainid, address(this), safe, executor, swap, freshMinOut));
         if (policy.validate(safe, address(executor), swap, freshMinOut) != expected) revert UnverifiedRoute();
 

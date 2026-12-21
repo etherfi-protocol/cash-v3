@@ -63,7 +63,14 @@ contract EnsoRouterStub {
 contract StubSwapPolicy is IFreshSwapPolicy {
     address immutable router;
 
-    constructor(address stub) {
+    address immutable allowedInput;
+
+    function supportsInput(address token) external view returns (bool) {
+        return token == allowedInput;
+    }
+
+    constructor(address stub, address token) {
+        allowedInput = token;
         router = stub;
     }
 
@@ -158,7 +165,7 @@ contract EnsoSwapModuleTest is SafeTestSetup {
     }
 
     function _enableFresh() internal {
-        StubSwapPolicy policy = new StubSwapPolicy(address(ensoRouter));
+        StubSwapPolicy policy = new StubSwapPolicy(address(ensoRouter), address(usdc));
         vm.prank(moduleAdmin);
         module.initializeFreshSwapExecutor(address(policy));
         vm.prank(owner);
@@ -239,6 +246,49 @@ contract EnsoSwapModuleTest is SafeTestSetup {
         vm.expectRevert(EnsoSwapModule.MissingConfig.selector);
         module.executeFreshSwap(address(safe), id, route, MIN_OUT);
         assertEq(module.getSwap(address(safe)).swapId, id);
+        assertEq(ensoRouter.callCount(), 0);
+    }
+
+    function test_freshSwap_unsupportedInputNeverTakesHoldOrNonce() public {
+        EnsoSwapModule.Order memory order = _freshOrder();
+        StubSwapPolicy policy = new StubSwapPolicy(address(ensoRouter), order.dstToken);
+        vm.prank(moduleAdmin);
+        module.initializeFreshSwapExecutor(address(policy));
+        uint256 nonce = safe.nonce();
+        assertFalse(module.freshSwapEligible(address(safe), order.srcToken));
+        vm.expectRevert(FreshSwapLib.UnsupportedFreshInput.selector);
+        module.requestFreshSwap(address(safe), order, 0, new address[](0), new bytes[](0));
+        assertEq(safe.nonce(), nonce);
+        assertEq(module.getSwap(address(safe)).swapId, bytes32(0));
+    }
+
+    function test_freshSwap_rechecksCompatibilityBeforeExecution() public {
+        (bytes32 id, bytes memory route) = _requestFresh(_freshOrder());
+        _warpPastDelay();
+        vm.mockCall(module.freshSwapExecutor().policy(), abi.encodeCall(IFreshSwapPolicy.supportsInput, (address(usdc))), abi.encode(false));
+        vm.prank(keeper);
+        vm.expectRevert(FreshSwapLib.UnsupportedFreshInput.selector);
+        module.executeFreshSwap(address(safe), id, route, MIN_OUT);
+        assertEq(module.getSwap(address(safe)).swapId, id);
+        assertEq(ensoRouter.callCount(), 0);
+    }
+
+    function test_freshSwap_rejectsOneUnitRoundingEvenWithExistingDust() public {
+        _enableFresh();
+        this.exerciseRounding();
+    }
+
+    function exerciseRounding() external {
+        EnsoSwapExecutor executor = module.freshSwapExecutor();
+        bytes memory route = _swapData(SRC_AMOUNT);
+        uint256 initial = 2;
+        deal(address(usdc), address(executor), initial + SRC_AMOUNT - 1);
+        bytes32 callHash = keccak256(abi.encodeCall(EnsoSwapExecutor.execute, (address(ensoRouter), usdc, SRC_AMOUNT, initial, route)));
+        vm.prank(address(module));
+        executor.authorize(address(safe), 0, callHash);
+        vm.prank(address(safe));
+        vm.expectRevert(EnsoSwapExecutor.IncorrectInputAmount.selector);
+        executor.execute(address(ensoRouter), usdc, SRC_AMOUNT, initial, route);
         assertEq(ensoRouter.callCount(), 0);
     }
 
