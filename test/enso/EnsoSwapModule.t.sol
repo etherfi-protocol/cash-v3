@@ -57,6 +57,38 @@ contract EnsoRouterStub {
     receive() external payable { }
 }
 
+/// @dev Pre-upgrade layout and ABI. Only used to seed an existing held order through the proxy.
+contract LegacyEnsoStorage is UpgradeableProxy {
+    struct LegacySwap {
+        EnsoSwapModule.Order order;
+        bytes swapData;
+        bytes32 swapId;
+        address target;
+        uint256 nativeFee;
+        bool hasWithdrawalHold;
+    }
+
+    struct Layout {
+        mapping(address => LegacySwap) swaps;
+        address ensoRouter;
+    }
+
+    function _layout() private pure returns (Layout storage $) {
+        assembly {
+            $.slot := 0x5a12820f7ccffa3b7965b81854504b7b9081737c3d6393e92a0a755ce6314400
+        }
+    }
+
+    function seed(ICashModule cash, address safe, LegacySwap calldata swap) external {
+        _layout().swaps[safe] = swap;
+        cash.requestWithdrawalByModule(safe, swap.order.srcToken, swap.order.srcAmount);
+    }
+
+    function getSwap(address safe) external view returns (LegacySwap memory) {
+        return _layout().swaps[safe];
+    }
+}
+
 contract EnsoSwapModuleHarness is EnsoSwapModule {
     constructor(address _etherFiDataProvider, address _tradingSafeFactory) EnsoSwapModule(_etherFiDataProvider, _tradingSafeFactory) { }
 
@@ -222,15 +254,30 @@ contract EnsoSwapModuleTest is SafeTestSetup {
         assertEq(cashModule.getData(address(safe)).pendingWithdrawalRequest.recipient, address(0));
     }
 
-    function test_freshSwap_cannotReplaceLegacyRoute() public {
-        _request(_baseOrder());
+    function test_freshSwap_upgradesHeldLegacyOrderWithoutChangingRouteOrLegacyDecoder() public {
+        LegacyEnsoStorage legacy = new LegacyEnsoStorage();
+        EnsoSwapModule upgraded = new EnsoSwapModule(address(dataProvider), tradingSafeFactory);
+        vm.prank(owner);
+        module.upgradeToAndCall(address(legacy), "");
+
+        EnsoSwapModule.Order memory order = _baseOrder();
+        bytes32 id = _expectedSwapId(order, safe.nonce());
+        bytes memory route = _swapData(SRC_AMOUNT);
+        LegacyEnsoStorage proxy = LegacyEnsoStorage(address(module));
+        proxy.seed(ICashModule(address(cashModule)), address(safe), LegacyEnsoStorage.LegacySwap(order, route, id, address(ensoRouter), 0, true));
+
+        vm.prank(owner);
+        proxy.upgradeToAndCall(address(upgraded), "");
         _enableFresh();
+        LegacyEnsoStorage.LegacySwap memory decoded = proxy.getSwap(address(safe));
+        assertEq(decoded.swapId, id);
+        assertEq(decoded.swapData, route);
+        assertEq(decoded.target, address(ensoRouter));
+        assertEq(module.getSwap(address(safe)).mode, 0);
         _warpPastDelay();
-        EnsoSwapModule.StoredSwap memory stored = module.getSwap(address(safe));
-        assertEq(stored.mode, 0);
         vm.prank(keeper);
         vm.expectRevert(EnsoSwapModule.WrongSwapMode.selector);
-        module.executeFreshSwap(address(safe), stored.swapId, _swapData(1), MIN_OUT);
+        module.executeFreshSwap(address(safe), id, route, MIN_OUT);
         _executeAsKeeper();
         assertEq(ensoRouter.pulled(), SRC_AMOUNT);
     }
