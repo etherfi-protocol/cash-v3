@@ -292,6 +292,25 @@ contract EnsoSwapModuleTest is SafeTestSetup {
         assertEq(ensoRouter.callCount(), 0);
     }
 
+    function test_freshSwap_normalizesPolicyRevertAndMalformedReply() public {
+        (bytes32 id, bytes memory route) = _requestFresh(_freshOrder());
+        _warpPastDelay();
+        address policy = module.freshSwapExecutor().policy();
+        bytes memory selector = abi.encodePacked(IFreshSwapPolicy.validate.selector);
+        vm.mockCallRevert(policy, selector, abi.encodeWithSelector(FreshSwapLib.MissingConfig.selector));
+        vm.prank(keeper);
+        vm.expectRevert(FreshSwapLib.UnverifiedRoute.selector);
+        module.executeFreshSwap(address(safe), id, route, MIN_OUT);
+        vm.clearMockedCalls();
+        vm.mockCall(policy, selector, hex"01");
+        vm.prank(keeper);
+        vm.expectRevert(FreshSwapLib.UnverifiedRoute.selector);
+        module.executeFreshSwap(address(safe), id, route, MIN_OUT);
+        assertEq(module.getSwap(address(safe)).swapId, id);
+        assertEq(usdc.balanceOf(address(safe)), SRC_AMOUNT);
+        assertEq(ensoRouter.callCount(), 0);
+    }
+
     function test_freshSwap_rejectsUnverifiedRouteBeforeFunding() public {
         (bytes32 id, bytes memory route) = _requestFresh(_freshOrder());
         _warpPastDelay();

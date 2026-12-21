@@ -66,7 +66,9 @@ library FreshSwapLib {
         IFreshSwapPolicy policy = IFreshSwapPolicy(requireConfigured(executor));
         if (!policy.supportsInput(swap.order.srcToken)) revert UnsupportedFreshInput();
         bytes32 expected = keccak256(abi.encode(block.chainid, address(this), safe, executor, swap, freshMinOut));
-        if (policy.validate(safe, address(executor), swap, freshMinOut) != expected) revert UnverifiedRoute();
+        // Keep policy reverts and malformed replies distinct from router or module failures in keeper logs.
+        (bool valid, bytes memory reply) = address(policy).staticcall(abi.encodeCall(IFreshSwapPolicy.validate, (safe, address(executor), swap, freshMinOut)));
+        if (!valid || reply.length != 32 || abi.decode(reply, (bytes32)) != expected) revert UnverifiedRoute();
 
         IERC20 input = IERC20(swap.order.srcToken);
         uint256 initial = input.balanceOf(address(executor));
