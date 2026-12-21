@@ -46,7 +46,6 @@
     "modulesCanRequestWithdraw": [
       "EtherFiLiquidModuleWithReferrer",
       "EtherFiLiquidModule",
-      "FraxModule",
       "StargateModule"
     ]
   },

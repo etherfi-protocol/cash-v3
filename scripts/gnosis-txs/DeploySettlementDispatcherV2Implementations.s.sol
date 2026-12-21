@@ -4,7 +4,7 @@ pragma solidity ^0.8.28;
 import { stdJson } from "forge-std/StdJson.sol";
 import { console } from "forge-std/console.sol";
 
-import { BinSponsor } from "../../src/settlement-dispatcher/SettlementDispatcher.sol";
+import { BinSponsor } from "../utils/BinSponsor.sol";
 import { SettlementDispatcherV2 } from "../../src/settlement-dispatcher/SettlementDispatcherV2.sol";
 import { Utils } from "../utils/Utils.sol";
 

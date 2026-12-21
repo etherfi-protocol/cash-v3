@@ -4,7 +4,8 @@ pragma solidity ^0.8.28;
 import {stdJson} from "forge-std/StdJson.sol";
 import { UUPSUpgradeable } from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 
-import {SettlementDispatcherV2, BinSponsor} from "../src/settlement-dispatcher/SettlementDispatcherV2.sol";
+import { SettlementDispatcherV2 } from "../src/settlement-dispatcher/SettlementDispatcherV2.sol";
+import { BinSponsor } from "./utils/BinSponsor.sol";
 import {Utils, ChainConfig} from "./utils/Utils.sol";
 
 contract UpgradeSettlementDispatcherEUR is Utils {

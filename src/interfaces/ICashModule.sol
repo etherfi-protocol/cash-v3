@@ -49,17 +49,6 @@ struct TokenDataInUsd {
 }
 
 /**
- * @title BinSponsor
- * @notice Defines the bin sponsors or card issuers
- */
-enum BinSponsor {
-    Reap,
-    Rain,
-    PIX,
-    CardOrder
-}
-
-/**
  * @title Mode
  * @notice Defines the operating mode for cash spending operations
  * @dev Credit mode borrows tokens, Debit mode uses balance from the safe
@@ -393,6 +382,12 @@ interface ICashModule {
     function markUsesLendGateway(address safe) external;
 
     /**
+     * @notice Opts a safe out of lend with no delay (DebtManager only, during migration without supply)
+     * @param safe Address of the EtherFi Safe
+     */
+    function markLendOptedOut(address safe) external;
+
+    /**
      * @notice Gets the debt manager contract
      * @return IDebtManager instance
      */
@@ -404,7 +399,7 @@ interface ICashModule {
      * @param binSponsor Bin sponsor for which the settlement dispatcher needs to be returned
      * @return settlementDispatcher The address of the settlement dispatcher
      */
-    function getSettlementDispatcher(BinSponsor binSponsor) external view returns (address settlementDispatcher);
+    function getSettlementDispatcher(uint8 binSponsor) external view returns (address settlementDispatcher);
 
     /**
      * @notice Returns whether the lend gateway may send a safe's withdrawn or borrowed funds to `to`, other than
@@ -576,7 +571,7 @@ interface ICashModule {
      * @param dispatcher Address of the new settlement dispatcher for the bin sponsor
      * @custom:throws OnlyRoleRegistryOwner if the caller is not the RoleRegistry owner
      */
-    function setSettlementDispatcher(BinSponsor binSponsor, address dispatcher) external;
+    function setSettlementDispatcher(uint8 binSponsor, address dispatcher) external;
 
     /**
      * @notice Sets the Aave gateway address for the initial Lend deployment
@@ -678,7 +673,7 @@ interface ICashModule {
      * @custom:throws OnlyOneTokenAllowedInCreditMode if multiple tokens are used in credit mode
      * @custom:throws If spending would exceed limits or balances
      */
-    function spend(address safe, bytes32 txId, BinSponsor binSponsor, address[] calldata tokens, uint256[] calldata amountsInUsd, Cashback[] calldata cashbacks) external;
+    function spend(address safe, bytes32 txId, uint8 binSponsor, address[] calldata tokens, uint256[] calldata amountsInUsd, Cashback[] calldata cashbacks) external;
 
     /**
      * @notice Prepares a safe for liquidation by canceling any pending withdrawals

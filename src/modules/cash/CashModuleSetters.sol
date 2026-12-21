@@ -5,7 +5,7 @@ import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { EnumerableSetLib } from "solady/utils/EnumerableSetLib.sol";
 
 import { ICashEventEmitter } from "../../interfaces/ICashEventEmitter.sol";
-import { BinSponsor, Mode, SafeCashConfig, SafeData, SafeTiers, WithdrawalRequest } from "../../interfaces/ICashModule.sol";
+import { Mode, SafeCashConfig, SafeData, SafeTiers, WithdrawalRequest } from "../../interfaces/ICashModule.sol";
 import { ICashbackDispatcher } from "../../interfaces/ICashbackDispatcher.sol";
 import { IDebtManager } from "../../interfaces/IDebtManager.sol";
 import { IEtherFiDataProvider } from "../../interfaces/IEtherFiDataProvider.sol";
@@ -47,7 +47,7 @@ contract CashModuleSetters is CashModuleStorageContract {
     function isAllowedLendRecipient(address to, bool isBorrow) external view returns (bool) {
         if (to == address(0)) return false;
         CashModuleStorage storage $ = _getCashModuleStorage();
-        if (to == $.settlementDispatcherReap || to == $.settlementDispatcherRain || to == $.settlementDispatcherPix || to == $.settlementDispatcherCardOrder) return true;
+        if ($.isSettlementDispatcher[to]) return true;
         return isBorrow && to == address($.debtManager);
     }
 
@@ -59,24 +59,12 @@ contract CashModuleSetters is CashModuleStorageContract {
      * @custom:throws OnlyRoleRegistryOwner if the caller is not the RoleRegistry owner
      * @custom:throws InvalidInput if dispatcher is the zero address
      */
-    function setSettlementDispatcher(BinSponsor binSponsor, address dispatcher) external onlyRoleRegistryOwner {
+    function setSettlementDispatcher(uint8 binSponsor, address dispatcher) external onlyRoleRegistryOwner {
         if (dispatcher == address(0)) revert InvalidInput();
 
         CashModuleStorage storage $ = _getCashModuleStorage();
-
-        if (binSponsor == BinSponsor.Rain) {
-            $.cashEventEmitter.emitSettlementDispatcherUpdated(binSponsor, $.settlementDispatcherRain, dispatcher);
-            $.settlementDispatcherRain = dispatcher;
-        } else if (binSponsor == BinSponsor.PIX) {
-            $.cashEventEmitter.emitSettlementDispatcherUpdated(binSponsor, $.settlementDispatcherPix, dispatcher);
-            $.settlementDispatcherPix = dispatcher;
-        } else if (binSponsor == BinSponsor.CardOrder) {
-            $.cashEventEmitter.emitSettlementDispatcherUpdated(binSponsor, $.settlementDispatcherCardOrder, dispatcher);
-            $.settlementDispatcherCardOrder = dispatcher;
-        } else {
-            $.cashEventEmitter.emitSettlementDispatcherUpdated(binSponsor, $.settlementDispatcherReap, dispatcher);
-            $.settlementDispatcherReap = dispatcher;
-        }
+        address oldDispatcher = _setSettlementDispatcher($, binSponsor, dispatcher);
+        $.cashEventEmitter.emitSettlementDispatcherUpdated(binSponsor, oldDispatcher, dispatcher);
     }
 
     /**
@@ -102,7 +90,8 @@ contract CashModuleSetters is CashModuleStorageContract {
 
     /**
      * @notice Marks a safe as using the Aave gateway engine
-     * @dev Only callable by the DebtManager, as the last step of migrateToLendGateway. Idempotent and one-way:
+     * @dev Only callable by the DebtManager, as the last step of migrateToLendGateway or
+     *      migrateToLendGatewayWithoutSupply. Idempotent and one-way:
      *      nothing ever clears the flag.
      * @param safe Address of the EtherFi Safe
      * @custom:throws OnlyDebtManager if called by any address other than the DebtManager
@@ -110,6 +99,21 @@ contract CashModuleSetters is CashModuleStorageContract {
     function markUsesLendGateway(address safe) external {
         if (msg.sender != address(_getDebtManager())) revert OnlyDebtManager();
         _getCashModuleStorage().safeCashConfig[safe].usesLendGateway = true;
+    }
+
+    /**
+     * @notice Opts a safe out of lend, with no delay
+     * @dev Only callable by the DebtManager, from migrateToLendGatewayWithoutSupply, which has already cleared
+     *      the safe's legacy debt. Called while the safe is still on the legacy engine, so there is nothing on
+     *      Aave to unwind: it sets the flag, clears any pending request and forces Debit mode, like a processed
+     *      opt-out. No-op if the safe already opted out. The owner can opt back in with toggleLend.
+     * @param safe Address of the EtherFi Safe
+     * @custom:throws OnlyDebtManager if called by any address other than the DebtManager
+     */
+    function markLendOptedOut(address safe) external {
+        if (msg.sender != address(_getDebtManager())) revert OnlyDebtManager();
+        CashModuleStorage storage $ = _getCashModuleStorage();
+        if (!$.safeCashConfig[safe].lendOptedOut) CashLendLib.executeLendOptOut($, safe);
     }
 
     /**

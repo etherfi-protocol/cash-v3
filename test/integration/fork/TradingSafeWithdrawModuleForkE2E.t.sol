@@ -71,8 +71,6 @@ contract TradingSafeWithdrawModuleForkE2E is Test {
         address roleRegistryOwner = roleRegistry.owner();
         vm.startPrank(roleRegistryOwner);
         roleRegistry.grantRole(factory.TRADING_SAFE_FACTORY_ADMIN_ROLE(), address(this));
-        // The deployed data provider pre-dates the role consolidation and still gates its
-        // config functions on DATA_PROVIDER_ADMIN_ROLE, so grant it by raw hash.
         roleRegistry.grantRole(keccak256("DATA_PROVIDER_ADMIN_ROLE"), address(this));
         roleRegistry.grantRole(keccak256("ADMIN_TIMELOCK_ROLE"), address(this));
         vm.stopPrank();
@@ -89,6 +87,8 @@ contract TradingSafeWithdrawModuleForkE2E is Test {
         mods[0] = address(module);
         bool[] memory flags = new bool[](1);
         flags[0] = true;
+        // The upgraded DataProvider gates configureDefaultModules on the RoleRegistry owner.
+        vm.prank(roleRegistryOwner);
         dataProvider.configureDefaultModules(mods, flags);
     }
 

@@ -8,7 +8,8 @@ import { UUPSUpgradeable } from "@openzeppelin/contracts-upgradeable/proxy/utils
 import { TimelockController } from "@openzeppelin/contracts/governance/TimelockController.sol";
 
 import { EtherFiDataProvider } from "../../src/data-provider/EtherFiDataProvider.sol";
-import { BinSponsor, ICashModule } from "../../src/interfaces/ICashModule.sol";
+import { ICashModule } from "../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../utils/BinSponsor.sol";
 import { StargateModule } from "../../src/modules/stargate/StargateModule.sol";
 import { RoleRegistry } from "../../src/role-registry/RoleRegistry.sol";
 import { SettlementDispatcherV2 } from "../../src/settlement-dispatcher/SettlementDispatcherV2.sol";
@@ -244,7 +245,7 @@ contract DeployStargateTaxiOptimism is EtherFiDeployerHelper, GnosisHelpers, Con
     }
 
     /// @dev Checks one dispatcher implementation's immutable sponsor and data provider.
-    function _checkDispatcherImpl(address implementation, BinSponsor sponsor) internal view {
+    function _checkDispatcherImpl(address implementation, uint8 sponsor) internal view {
         SettlementDispatcherV2 dispatcher = SettlementDispatcherV2(payable(implementation));
         require(dispatcher.binSponsor() == sponsor, "dispatcher sponsor mismatch");
         require(address(dispatcher.dataProvider()) == address(dataProvider), "dispatcher data provider mismatch");

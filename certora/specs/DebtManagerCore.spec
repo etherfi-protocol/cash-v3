@@ -22,8 +22,8 @@ rule p04(method f) filtered { f -> f.contract == currentContract && !f.isView &&
   if (f.selector == sig:repay(address,address,uint256).selector) {
     repay(e, user, token, amount);
   }
-  else if (f.selector == sig:borrow(DebtManagerCoreHarness.BinSponsor,address,uint256).selector) {
-    DebtManagerCoreHarness.BinSponsor binSponsor;
+  else if (f.selector == sig:borrow(uint8,address,uint256).selector) {
+    uint8 binSponsor;
     require (getSettlementDispatcher(e, binSponsor) != currentContract);
     require (e.msg.sender == user); // we want user to borrow, since it does not make sense to check debt of some other user
     borrow(e, binSponsor, token, amount);
@@ -52,8 +52,8 @@ rule p05(method f) filtered {f -> f.contract == currentContract && !f.isView && 
   address token;
   require borrowingOf(e, userSafe, token) >= getNormalizedDebt(e, userSafe, token);
 
-  if (f.selector == sig:borrow(DebtManagerCoreHarness.BinSponsor,address,uint256).selector) {
-    DebtManagerCoreHarness.BinSponsor binSponsor;
+  if (f.selector == sig:borrow(uint8,address,uint256).selector) {
+    uint8 binSponsor;
     uint256 amount;
     borrow(e, binSponsor, token, amount);
     require getInterestIndex(e, token) >= 10^18;

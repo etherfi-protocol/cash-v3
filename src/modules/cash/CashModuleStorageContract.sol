@@ -39,8 +39,8 @@ contract CashModuleStorageContract is UpgradeableProxy, ModuleBase {
         mapping(address safe => SafeCashConfig cashConfig) safeCashConfig;
         /// @notice Instance of the DebtManager for borrowing and repayment operations
         IDebtManager debtManager;
-        /// @notice Address of the SettlementDispatcher for Reap
-        address settlementDispatcherReap;
+        /// @notice DEPRECATED: the Reap dispatcher, moved to `settlementDispatchers[0]`
+        address DEPRECATED_settlementDispatcherReap;
         /// @notice Delay in seconds before a withdrawal request can be finalized
         uint64 withdrawalDelay;
         /// @notice Delay in seconds before spending limit changes take effect
@@ -59,22 +59,26 @@ contract CashModuleStorageContract is UpgradeableProxy, ModuleBase {
         address cashModuleSetters;
         /// @notice Cashback percentage for referrer in bps
         uint64 DEPRECATED_referrerCashbackPercentageInBps;
-        /// @notice Address of the SettlementDispatcher for Rain
-        address settlementDispatcherRain;
+        /// @notice DEPRECATED: the Rain dispatcher, moved to `settlementDispatchers[1]`
+        address DEPRECATED_settlementDispatcherRain;
         /// @notice Address of tokens that can be withdrawn from the safe
         EnumerableSetLib.AddressSet whitelistedWithdrawAssets;
         /// @notice Tracks pending cashback amounts for a token in USD for each account (safe or spender)
         mapping(address account => mapping(address token => uint256 pendingCashback)) pendingCashbackForTokenInUsd;
         /// @notice Addresses of modules that can request withdrawals on behalf of safes
         EnumerableSetLib.AddressSet whitelistedModulesCanRequestWithdraw;
-        /// @notice Address of the SettlementDispatcher for PIX
-        address settlementDispatcherPix;
-        /// @notice Address of the SettlementDispatcher for CardOrder
-        address settlementDispatcherCardOrder;
+        /// @notice DEPRECATED: the PIX dispatcher, moved to `settlementDispatchers[2]`
+        address DEPRECATED_settlementDispatcherPix;
+        /// @notice DEPRECATED: the CardOrder dispatcher, moved to `settlementDispatchers[3]`
+        address DEPRECATED_settlementDispatcherCardOrder;
         /// @notice The Aave gateway that runs position operations (borrow/withdraw/repay) on a safe's behalf
         ILendGateway gateway;
         /// @notice Optional withdrawal-delay override for each module. Unconfigured modules use `withdrawalDelay`.
         mapping(address module => ModuleWithdrawalDelayConfig config) moduleWithdrawalDelayConfig;
+        /// @notice SettlementDispatcher for each bin sponsor ID
+        mapping(uint8 binSponsor => address dispatcher) settlementDispatchers;
+        /// @notice Whether an address is the settlement dispatcher of some bin sponsor ID. Each dispatcher serves one ID.
+        mapping(address dispatcher => bool) isSettlementDispatcher;
     }
 
     struct ModuleWithdrawalDelayConfig {
@@ -144,6 +148,9 @@ contract CashModuleStorageContract is UpgradeableProxy, ModuleBase {
     /// @notice Error thrown when Settlement Dispatcher address is not set for the bin sponsor
     error SettlementDispatcherNotSetForBinSponsor();
 
+    /// @notice Error thrown when a dispatcher is already the settlement dispatcher of another bin sponsor
+    error SettlementDispatcherAlreadyInUse();
+
     /// @notice Error thrown when trying to withdraw an non whitelisted asset
     /// @param asset The address of the invalid asset
     error InvalidWithdrawAsset(address asset);
@@ -195,6 +202,19 @@ contract CashModuleStorageContract is UpgradeableProxy, ModuleBase {
         assembly {
             $.slot := CashModuleStorageLocation
         }
+    }
+
+    /// @dev Points a bin sponsor at a dispatcher. A dispatcher serves one bin sponsor, so the old one is released
+    ///      and an address already used by another bin sponsor is rejected. Re-setting the same pair is a no-op.
+    /// @return oldDispatcher The dispatcher the bin sponsor pointed at before, or address(0)
+    /// @custom:throws SettlementDispatcherAlreadyInUse if `dispatcher` serves another bin sponsor
+    function _setSettlementDispatcher(CashModuleStorage storage $, uint8 binSponsor, address dispatcher) internal returns (address oldDispatcher) {
+        oldDispatcher = $.settlementDispatchers[binSponsor];
+        if (oldDispatcher == dispatcher) return oldDispatcher;
+        if ($.isSettlementDispatcher[dispatcher]) revert SettlementDispatcherAlreadyInUse();
+        if (oldDispatcher != address(0)) $.isSettlementDispatcher[oldDispatcher] = false;
+        $.isSettlementDispatcher[dispatcher] = true;
+        $.settlementDispatchers[binSponsor] = dispatcher;
     }
 
     /// @dev Returns a module's configured withdrawal delay, falling back to the global delay.

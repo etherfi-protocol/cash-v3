@@ -6,7 +6,8 @@ import { Vm } from "forge-std/Vm.sol";
 
 import { DebtManagerCore } from "../../../../../src/debt-manager/DebtManagerCore.sol";
 import { DebtManagerStorageContract } from "../../../../../src/debt-manager/DebtManagerStorageContract.sol";
-import { BinSponsor, Cashback, ICashModule, Mode } from "../../../../../src/interfaces/ICashModule.sol";
+import { Cashback, ICashModule, Mode } from "../../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../../scripts/utils/BinSponsor.sol";
 import { CashVerificationLib } from "../../../../../src/libraries/CashVerificationLib.sol";
 import { CashEventEmitter } from "../../../../../src/modules/cash/CashEventEmitter.sol";
 import { UpgradeableProxy } from "../../../../../src/utils/UpgradeableProxy.sol";
@@ -552,6 +553,221 @@ contract DebtManagerMigrationTest is CashGatewayTestSetup {
 
     /// @dev Opts the safe out of lend (owner-signed toggleLend(false)), executing the pending request if the
     ///      mode delay is nonzero so the safe ends up fully lend-disabled.
+    // ----------------------------------------------------------------- dust debt
+
+    /// @dev 1 wei of debt and no collateral used to revert PositionExceedsLendGatewayLtv (nothing on Aave to back
+    ///      the re-borrow). It is now written off: the Safe migrates with no Aave debt.
+    function test_migrateToLendGateway_oneWeiDebt_noCollateral_writesOff() public {
+        _leaveLegacyDebt(1);
+        vm.prank(address(safe));
+        weETH.transfer(makeAddr("elsewhere"), 10 ether);
+
+        uint256 dmUsdcBefore = usdc.balanceOf(address(debtManager));
+        vm.expectEmit(true, true, true, true, address(dm));
+        emit DebtManagerStorageContract.MigratedToLendGateway(address(safe), 1);
+        vm.prank(migrator);
+        dm.migrateToLendGateway(address(safe));
+
+        assertEq(debtManager.borrowingOf(address(safe), address(usdc)), 0, "legacy debt cleared");
+        assertEq(gw.debtOf(address(safe), address(usdc)), 0, "no Aave debt");
+        assertTrue(cashModule.usesLendGateway(address(safe)), "on the gateway engine");
+        assertEq(usdc.balanceOf(address(debtManager)), dmUsdcBefore, "nothing re-borrowed");
+    }
+
+    /// @dev With collateral, 1 wei of debt used to re-borrow 1 wei on Aave, leaving a debt that blocks a later
+    ///      lend opt-out. It is now written off while the collateral still moves to Aave.
+    function test_migrateToLendGateway_oneWeiDebt_withCollateral_writesOffAndSupplies() public {
+        _leaveLegacyDebt(1);
+
+        vm.prank(migrator);
+        dm.migrateToLendGateway(address(safe));
+
+        assertEq(debtManager.borrowingOf(address(safe), address(usdc)), 0, "legacy debt cleared");
+        assertEq(gw.debtOf(address(safe), address(usdc)), 0, "no Aave debt");
+        assertApproxEqAbs(gw.suppliedOf(address(safe), address(weETH)), 10 ether, 2, "collateral supplied to Aave");
+    }
+
+    /// @dev Debt at the threshold is written off; one unit above it is re-borrowed on Aave as before.
+    function test_migrateToLendGateway_dustThresholdBoundary() public {
+        uint256 dust = dm.MIGRATION_DUST_DEBT_USD();
+        _leaveLegacyDebt(dust);
+        uint256 snap = vm.snapshotState();
+
+        vm.prank(migrator);
+        dm.migrateToLendGateway(address(safe));
+        assertEq(gw.debtOf(address(safe), address(usdc)), 0, "debt at the threshold is written off");
+
+        vm.revertToState(snap);
+        _leaveLegacyDebt(dust + 1);
+        vm.prank(migrator);
+        dm.migrateToLendGateway(address(safe));
+        assertApproxEqAbs(gw.debtOf(address(safe), address(usdc)), dust + 1, 1, "debt above the threshold is re-borrowed");
+    }
+
+    /// @dev An opted-out Safe with dust debt no longer reverts LendOptedOutSafeHasDebt: the dust is written off
+    ///      and the Safe migrates with its funds left in place.
+    function test_migrateToLendGateway_optedOutSafe_dustDebt_migrates() public {
+        // Opt out first: a request is refused while debt is open, so prod dust arose from borrowing afterwards
+        _optOutOfLend();
+        _leaveLegacyDebt(1);
+
+        vm.prank(migrator);
+        dm.migrateToLendGateway(address(safe));
+
+        assertTrue(dm.hasMigratedToLendGateway(address(safe)), "marked migrated");
+        assertEq(debtManager.borrowingOf(address(safe), address(usdc)), 0, "legacy debt cleared");
+        assertEq(weETH.balanceOf(address(safe)), 10 ether, "collateral stayed in the safe");
+    }
+
+    // ----------------------------------------------------------------- migrateToLendGatewayWithoutSupply
+
+    /// @dev A debt-free Safe migrates without supplying: it is migrated, opted out, in Debit mode, and its
+    ///      balances are unchanged.
+    function test_migrateWithoutSupply_debtFree_keepsBalancesAndOptsOut() public {
+        deal(address(weETH), address(safe), 10 ether);
+        deal(address(usdc), address(safe), 500e6);
+
+        vm.expectEmit(true, true, true, true, address(dm));
+        emit DebtManagerStorageContract.MigratedToLendGateway(address(safe), 0);
+        vm.prank(migrator);
+        dm.migrateToLendGatewayWithoutSupply(address(safe));
+
+        assertTrue(dm.hasMigratedToLendGateway(address(safe)), "marked migrated");
+        assertTrue(cashModule.usesLendGateway(address(safe)), "on the gateway engine");
+        assertTrue(cashModule.isLendOptedOut(address(safe)), "opted out of lend");
+        assertEq(uint8(cashModule.getMode(address(safe))), uint8(Mode.Debit), "Debit mode");
+        assertEq(weETH.balanceOf(address(safe)), 10 ether, "weETH unchanged");
+        assertEq(usdc.balanceOf(address(safe)), 500e6, "USDC unchanged");
+        assertEq(gw.suppliedOf(address(safe), address(weETH)), 0, "nothing supplied to Aave");
+    }
+
+    /// @dev Debt above the dust threshold reverts: an opted-out Safe cannot hold a gateway borrow.
+    function test_migrateWithoutSupply_revertsWithDebt() public {
+        _leaveLegacyDebt(dm.MIGRATION_DUST_DEBT_USD() + 1);
+
+        vm.prank(migrator);
+        vm.expectRevert(DebtManagerStorageContract.MigrationWithoutSupplyHasDebt.selector);
+        dm.migrateToLendGatewayWithoutSupply(address(safe));
+    }
+
+    /// @dev Dust debt (1 wei and the largest prod case, 4145) is written off and the Safe migrates, with or
+    ///      without collateral.
+    function test_migrateWithoutSupply_dustDebt_writesOff() public {
+        uint256 snap = vm.snapshotState();
+        uint256[2] memory amounts = [uint256(1), 4145];
+        for (uint256 i = 0; i < amounts.length; i++) {
+            for (uint256 withCollateral = 0; withCollateral < 2; withCollateral++) {
+                vm.revertToState(snap);
+                _leaveLegacyDebt(amounts[i]);
+                if (withCollateral == 0) {
+                    vm.prank(address(safe));
+                    weETH.transfer(makeAddr("elsewhere"), 10 ether);
+                }
+                uint256 weethBefore = weETH.balanceOf(address(safe));
+
+                vm.expectEmit(true, true, true, true, address(dm));
+                emit DebtManagerStorageContract.MigratedToLendGateway(address(safe), amounts[i]);
+                vm.prank(migrator);
+                dm.migrateToLendGatewayWithoutSupply(address(safe));
+
+                assertEq(debtManager.borrowingOf(address(safe), address(usdc)), 0, "legacy debt cleared");
+                assertEq(gw.debtOf(address(safe), address(usdc)), 0, "no Aave debt");
+                assertTrue(cashModule.isLendOptedOut(address(safe)), "opted out");
+                assertEq(weETH.balanceOf(address(safe)), weethBefore, "balance unchanged");
+            }
+        }
+    }
+
+    /// @dev A Safe in Credit mode is forced to Debit, like any processed opt-out.
+    function test_migrateWithoutSupply_forcesDebitMode() public {
+        _setModeCredit();
+        assertEq(uint8(cashModule.getMode(address(safe))), uint8(Mode.Credit), "starts in Credit");
+
+        vm.prank(migrator);
+        dm.migrateToLendGatewayWithoutSupply(address(safe));
+
+        assertEq(uint8(cashModule.getMode(address(safe))), uint8(Mode.Debit), "forced to Debit");
+    }
+
+    /// @dev A Safe that already opted out (here: a matured request still pending processing) migrates too.
+    function test_migrateWithoutSupply_alreadyOptedOut() public {
+        _optOutOfLend();
+
+        vm.prank(migrator);
+        dm.migrateToLendGatewayWithoutSupply(address(safe));
+
+        assertTrue(dm.hasMigratedToLendGateway(address(safe)), "marked migrated");
+        assertTrue(cashModule.isLendOptedOut(address(safe)), "still opted out");
+    }
+
+    /// @dev After migrating without supply, the owner can opt back in and the keeper sweeps the funds to Aave.
+    function test_migrateWithoutSupply_optBackIn_fundsMoveToAave() public {
+        deal(address(weETH), address(safe), 10 ether);
+        vm.prank(migrator);
+        dm.migrateToLendGatewayWithoutSupply(address(safe));
+
+        uint256 nonce = cashModule.getNonce(address(safe));
+        bytes32 digest = keccak256(abi.encodePacked(CashVerificationLib.TOGGLE_LEND_METHOD, block.chainid, address(safe), nonce, abi.encode(true))).toEthSignedMessageHash();
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(owner1Pk, digest);
+        cashModule.toggleLend(address(safe), true, owner1, abi.encodePacked(r, s, v));
+        assertFalse(cashModule.isLendOptedOut(address(safe)), "opted back in");
+
+        address[] memory tokens = new address[](1);
+        tokens[0] = address(weETH);
+        vm.prank(etherFiWallet);
+        cashModule.supplyToLend(address(safe), tokens);
+
+        assertEq(weETH.balanceOf(address(safe)), 0, "funds left the safe");
+        assertApproxEqAbs(gw.suppliedOf(address(safe), address(weETH)), 10 ether, 2, "funds supplied to Aave");
+    }
+
+    /// @dev Exactly once: a second call reverts on the engine flag, as do calls for gateway-onboarded Safes.
+    function test_migrateWithoutSupply_secondCall_reverts() public {
+        vm.prank(migrator);
+        dm.migrateToLendGatewayWithoutSupply(address(safe));
+
+        vm.prank(migrator);
+        vm.expectRevert(DebtManagerStorageContract.SafeUsesLendGateway.selector);
+        dm.migrateToLendGatewayWithoutSupply(address(safe));
+    }
+
+    /// @dev Only the EtherFi wallet role may migrate without supply.
+    function test_migrateWithoutSupply_onlyEtherFiWallet() public {
+        vm.prank(makeAddr("notMigrator"));
+        vm.expectRevert(UpgradeableProxy.Unauthorized.selector);
+        dm.migrateToLendGatewayWithoutSupply(address(safe));
+    }
+
+    /// @dev Only the DebtManager may opt a Safe out through markLendOptedOut.
+    function test_markLendOptedOut_onlyDebtManager() public {
+        vm.prank(makeAddr("rando"));
+        vm.expectRevert(ICashModule.OnlyDebtManager.selector);
+        cashModule.markLendOptedOut(address(safe));
+    }
+
+    /// @dev Leaves `left` USD units of legacy USDC debt on the Safe (with 10 weETH as collateral) by borrowing
+    ///      and repaying all but `left`, the way prod dust arose.
+    function _leaveLegacyDebt(uint256 left) internal {
+        _seedAaveLiquidity(usdcReserveId, address(usdc), 5_000_000e6);
+        deal(address(weETH), address(safe), 10 ether);
+        vm.prank(address(safe));
+        debtManager.borrow(BinSponsor.Reap, address(usdc), 100e6);
+        uint256 debt = debtManager.borrowingOf(address(safe), address(usdc));
+        deal(address(usdc), address(this), debt);
+        usdc.approve(address(debtManager), debt);
+        debtManager.repay(address(safe), address(usdc), debt - left);
+        assertApproxEqAbs(debtManager.borrowingOf(address(safe), address(usdc)), left, 1, "dust debt left");
+    }
+
+    function _setModeCredit() internal {
+        uint256 nonce = cashModule.getNonce(address(safe));
+        bytes32 digest = keccak256(abi.encodePacked(CashVerificationLib.SET_MODE_METHOD, block.chainid, address(safe), nonce, abi.encode(Mode.Credit))).toEthSignedMessageHash();
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(owner1Pk, digest);
+        cashModule.setMode(address(safe), Mode.Credit, owner1, abi.encodePacked(r, s, v));
+        (,, uint64 modeDelay) = cashModule.getDelays();
+        vm.warp(block.timestamp + modeDelay + 1);
+    }
+
     function _optOutOfLend() internal {
         uint256 nonce = cashModule.getNonce(address(safe));
         bytes32 digest = keccak256(abi.encodePacked(CashVerificationLib.TOGGLE_LEND_METHOD, block.chainid, address(safe), nonce, abi.encode(false))).toEthSignedMessageHash();

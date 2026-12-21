@@ -2,7 +2,6 @@
 pragma solidity ^0.8.28;
 
 import { IEtherFiDataProvider } from "./IEtherFiDataProvider.sol";
-import { BinSponsor } from "./ICashModule.sol";
 
 interface IDebtManager {
     struct BorrowTokenConfigData {
@@ -244,7 +243,7 @@ interface IDebtManager {
      * @param  token Address of the token to borrow.
      * @param  amount Amount of the token to borrow.
      */
-    function borrow(BinSponsor binSponsor, address token, uint256 amount) external;
+    function borrow(uint8 binSponsor, address token, uint256 amount) external;
 
     /**
      * @notice Function for users to repay the borrowed funds back to the debt manager.

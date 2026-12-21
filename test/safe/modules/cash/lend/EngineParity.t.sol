@@ -3,7 +3,8 @@ pragma solidity ^0.8.28;
 
 import { ISpoke } from "aave-v4/spoke/interfaces/ISpoke.sol";
 
-import { BinSponsor, Cashback, ICashModule, Mode } from "../../../../../src/interfaces/ICashModule.sol";
+import { Cashback, ICashModule, Mode } from "../../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../../scripts/utils/BinSponsor.sol";
 import { IDebtManager } from "../../../../../src/interfaces/IDebtManager.sol";
 import { EtherFiSafeErrors } from "../../../../../src/safe/EtherFiSafeErrors.sol";
 import { CashGatewayTestSetup } from "./CashGatewayTestSetup.t.sol";

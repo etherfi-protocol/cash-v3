@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import { BinSponsor, ICashModule } from "../../../../src/interfaces/ICashModule.sol";
+import { ICashModule } from "../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../scripts/utils/BinSponsor.sol";
 import { CashModuleTestSetup } from "./CashModuleTestSetup.t.sol";
 
 /**

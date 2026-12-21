@@ -5,13 +5,14 @@ import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/Mes
 import { IERC20 } from "@openzeppelin/contracts/interfaces/IERC20.sol";
 import { IERC20Metadata } from "@openzeppelin/contracts/interfaces/IERC20Metadata.sol";
 
-import { Mode, SafeCashData, BinSponsor, SafeData, Cashback, CashbackTokens } from "../../../../src/interfaces/ICashModule.sol";
+import { Mode, SafeCashData, SafeData, Cashback, CashbackTokens } from "../../../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../../../../scripts/utils/BinSponsor.sol";
 import { IEtherFiSafeFactory } from "../../../../src/interfaces/IEtherFiSafeFactory.sol";
 import { CashLens } from "../../../../src/modules/cash/CashLens.sol";
 import { IDebtManager } from "../../../../src/interfaces/IDebtManager.sol";
 import { CashModuleTestSetup } from "./CashModuleTestSetup.t.sol";
 import { SpendingLimit } from "../../../../src/libraries/SpendingLimitLib.sol";
-import { PriceProvider, IAggregatorV3 } from "../../../../src/oracle/PriceProvider.sol"; 
+import { PriceProvider, IAggregatorV3 } from "../../../../src/oracle/PriceProvider.sol";
 import { ILayerZeroTeller, AccountantWithRateProviders } from "../../../../src/interfaces/ILayerZeroTeller.sol";
 
 

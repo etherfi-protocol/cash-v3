@@ -13,7 +13,7 @@ import { EtherFiLiquidModuleWithReferrer } from "../src/modules/etherfi/EtherFiL
 import { StargateModule } from "../src/modules/stargate/StargateModule.sol";
 import { FraxModule } from "../src/modules/frax/FraxModule.sol";
 import { EtherFiStakeModule } from "../src/modules/etherfi/EtherFiStakeModule.sol";
-import { BinSponsor } from "../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "./utils/BinSponsor.sol";
 import { Utils } from "./utils/Utils.sol";
 
 /// @title VerifyOptimismDevModules

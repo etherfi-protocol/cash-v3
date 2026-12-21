@@ -8,7 +8,7 @@ import { CREATE3 } from "solady/utils/CREATE3.sol";
 import { UUPSUpgradeable } from "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
 import { SettlementDispatcherV2 } from "../../src/settlement-dispatcher/SettlementDispatcherV2.sol";
 import { RoleRegistry } from "../../src/role-registry/RoleRegistry.sol";
-import { BinSponsor } from "../../src/interfaces/ICashModule.sol";
+import { BinSponsor } from "../utils/BinSponsor.sol";
 import { GnosisHelpers } from "../utils/GnosisHelpers.sol";
 import { Utils } from "../utils/Utils.sol";
 
