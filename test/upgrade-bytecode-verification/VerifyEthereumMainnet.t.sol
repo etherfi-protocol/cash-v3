@@ -83,7 +83,6 @@ contract VerifyEthereumMainnetBytecode is TradingStackBytecode, RoleRegateProdCo
     ///      satisfy the constructor.
     function test_verifyBytecode_TradingSafeLiquidDepositModule() public {
         TradingSafeLiquidDepositModule live = TradingSafeLiquidDepositModule(_tradingAddr("TradingSafeLiquidDepositModule"));
-        vm.skip(address(live) == OLD_DEPOSIT_MODULE); // the pre-re-gating module stays enabled; the pending check covers the new one
         address[] memory assets = new address[](1);
         assets[0] = LIQUID_BTC;
         address[] memory tellers = new address[](1);
@@ -103,22 +102,6 @@ contract VerifyEthereumMainnetBytecode is TradingStackBytecode, RoleRegateProdCo
         address deployed = UpgradeableBeacon(beacon).implementation();
         address local = address(new TopUpV2(WETH, _cash("AssetRecoveryDispatcher")));
         _verify("TopUp", deployed, local);
-    }
-
-    // ---- Pending upgrade: role re-gating (cash-v3 #356) ----
-    // Deployed but not yet behind the proxy or registered on the trading data provider; the 3CP in
-    // scripts/role-regate does that. These check the pinned addresses directly. Once the 3CP executes and
-    // trading-account.json points at the new module, the checks above cover them and these can go.
-
-    function test_verifyBytecode_pending_TradingEtherFiDataProvider() public {
-        address local = address(new EtherFiDataProvider());
-        _verify("pending trading EtherFiDataProvider", ETH_DP_IMPL, local);
-    }
-
-    function test_verifyBytecode_pending_TradingSafeLiquidDepositModule() public {
-        (address[] memory assets, address[] memory tellers) = _depositArgs();
-        address local = address(new TradingSafeLiquidDepositModule(assets, tellers, ETH_DATA_PROVIDER));
-        _verify("pending TradingSafeLiquidDepositModule", NEW_DEPOSIT_MODULE, local);
     }
 
     // ---- Helpers ----

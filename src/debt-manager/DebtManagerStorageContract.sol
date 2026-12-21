@@ -408,6 +408,9 @@ contract DebtManagerStorageContract is UpgradeableProxy {
     /// @notice Thrown when migrating an opted-out Safe that still carries DebtManager debt (repay it first)
     error LendOptedOutSafeHasDebt();
 
+    /// @notice Thrown when migrating a Safe without supply while its legacy debt is above MIGRATION_DUST_DEBT_USD
+    error MigrationWithoutSupplyHasDebt();
+
     /// @notice Thrown when a legacy DebtManager operation or a migration is attempted on a Safe whose engine is the lend gateway
     error SafeUsesLendGateway();
     
