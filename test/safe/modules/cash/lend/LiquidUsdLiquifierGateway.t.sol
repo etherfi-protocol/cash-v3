@@ -226,11 +226,11 @@ contract LiquidUsdLiquifierGatewayTest is CashGatewayTestSetup {
     function test_repay_chargesFeeOnTopWithinMax() public {
         _buildDebtAndSuppliedLiquidUsd(500e6, 1000e6);
         vm.prank(owner);
-        liquifier.setRepaymentFee(5, 1e6);
+        liquifier.setRepaymentFee(5);
 
         uint256 usdAmount = 200e6;
         (uint256 payment, uint256 fee) = liquifier.quoteRepay(usdAmount);
-        assertEq(fee, payment * 5 / 10_000 + liquifier.convertUsdToLiquidUSD(1e6), "quote fee");
+        assertEq(fee, payment * 5 / 10_000, "quote fee");
         uint256 debtBefore = gw.debtOf(address(safe), address(usdc));
 
         vm.prank(etherFiWallet);
@@ -255,7 +255,7 @@ contract LiquidUsdLiquifierGatewayTest is CashGatewayTestSetup {
     function test_repay_twoArgChargesFee() public {
         _buildDebtAndSuppliedLiquidUsd(500e6, 1000e6);
         vm.prank(owner);
-        liquifier.setRepaymentFee(5, 0);
+        liquifier.setRepaymentFee(5);
         (uint256 payment, uint256 fee) = liquifier.quoteRepay(200e6);
         assertGt(fee, 0, "fixture: fee must be non-zero");
 
@@ -270,7 +270,7 @@ contract LiquidUsdLiquifierGatewayTest is CashGatewayTestSetup {
     function test_repay_feeOnlyOnDebtRepaid() public {
         _buildDebtAndSuppliedLiquidUsd(100e6, 1000e6);
         vm.prank(owner);
-        liquifier.setRepaymentFee(5, 0);
+        liquifier.setRepaymentFee(5);
         uint256 debt = gw.debtOf(address(safe), address(usdc));
         (uint256 payment, uint256 fee) = liquifier.quoteRepay(debt);
 
@@ -284,20 +284,25 @@ contract LiquidUsdLiquifierGatewayTest is CashGatewayTestSetup {
     // A fee takes more collateral than the debt it clears, so a fee-heavy repay that lowers health is rejected.
     /// @notice Verifies a gateway repay whose fee lowers health reverts, while the same repay without the fee passes.
     function test_repay_revertsWhenFeeWorsensHealth() public {
+        // PriceProvider values LiquidUSD as Aave does ($1), so only the fee separates collateral out from debt cleared
+        vm.mockCall(address(priceProvider), abi.encodeWithSelector(priceProvider.price.selector, address(liquidUsd)), abi.encode(uint256(1e6)));
+        _setAaveCollateralFactor(address(liquidUsd), 9500);
+        // Health 9500 / 9400. Clearing 100 of debt for 110 of collateral leaves 9395.5 / 9300 (lower); for 100,
+        // 9405 / 9300 (higher).
         _supplyToGateway(address(safe), address(liquidUsd), 10_000e6);
-        _borrowOnGateway(address(safe), address(usdc), 6000e6, recipient);
+        _borrowOnGateway(address(safe), address(usdc), 9400e6, recipient);
         deal(address(usdc), address(liquifier), 1000e6);
         uint256 hfBefore = gw.healthFactor(address(safe));
 
-        // 100 of debt cleared for 200 of collateral out
+        uint16 maxFee = liquifier.MAX_FEE_BPS();
         vm.prank(owner);
-        liquifier.setRepaymentFee(0, 100e6);
+        liquifier.setRepaymentFee(maxFee);
         vm.prank(etherFiWallet);
         vm.expectRevert(ModuleLendGatewaySandwich.HealthFactorWorsened.selector);
         liquifier.repayUsingLiquidUSD(address(safe), 100e6, type(uint256).max);
 
         vm.prank(owner);
-        liquifier.setRepaymentFee(0, 0);
+        liquifier.setRepaymentFee(0);
         vm.prank(etherFiWallet);
         liquifier.repayUsingLiquidUSD(address(safe), 100e6, type(uint256).max);
         assertGt(gw.healthFactor(address(safe)), hfBefore, "health improved");

@@ -27,8 +27,6 @@ contract LiquidUSDLiquifierOPModule is Constants, UpgradeableProxy, ModuleCheckB
     struct LiquidUSDLiquifierStorage {
         /// @notice Proportional repayment fee in basis points of the Liquid USD payment
         uint16 feeBps;
-        /// @notice Flat repayment fee in USDC units, charged in Liquid USD at the same price
-        uint128 flatFee;
     }
 
     // keccak256(abi.encode(uint256(keccak256("etherfi.storage.LiquidUSDLiquifierOPModule")) - 1)) & ~bytes32(uint256(0xff))
@@ -79,9 +77,8 @@ contract LiquidUSDLiquifierOPModule is Constants, UpgradeableProxy, ModuleCheckB
     /**
      * @notice Emitted when the repayment fee is set
      * @param feeBps Proportional fee in basis points of the Liquid USD payment
-     * @param flatFee Flat fee per repayment in USDC units
      */
-    event RepaymentFeeSet(uint16 feeBps, uint128 flatFee);
+    event RepaymentFeeSet(uint16 feeBps);
 
     /**
      * @notice Emitted when Liquid USD withdrawal is requested
@@ -150,24 +147,19 @@ contract LiquidUSDLiquifierOPModule is Constants, UpgradeableProxy, ModuleCheckB
     /**
      * @notice Sets the repayment fee charged in Liquid USD on top of each repayment
      * @param feeBps Proportional fee in basis points of the Liquid USD payment, at most MAX_FEE_BPS
-     * @param flatFee Flat fee per repayment in USDC units, charged in Liquid USD at the same price
      */
-    function setRepaymentFee(uint16 feeBps, uint128 flatFee) external onlyAdminTimelock {
+    function setRepaymentFee(uint16 feeBps) external onlyAdminTimelock {
         if (feeBps > MAX_FEE_BPS) revert FeeTooHigh();
-        LiquidUSDLiquifierStorage storage $ = _getLiquidUSDLiquifierStorage();
-        $.feeBps = feeBps;
-        $.flatFee = flatFee;
-        emit RepaymentFeeSet(feeBps, flatFee);
+        _getLiquidUSDLiquifierStorage().feeBps = feeBps;
+        emit RepaymentFeeSet(feeBps);
     }
 
     /**
-     * @notice Returns the repayment fee settings
+     * @notice Returns the repayment fee
      * @return feeBps Proportional fee in basis points of the Liquid USD payment
-     * @return flatFee Flat fee per repayment in USDC units
      */
-    function getRepaymentFee() external view returns (uint16 feeBps, uint128 flatFee) {
-        LiquidUSDLiquifierStorage storage $ = _getLiquidUSDLiquifierStorage();
-        return ($.feeBps, $.flatFee);
+    function getRepaymentFee() external view returns (uint16 feeBps) {
+        return _getLiquidUSDLiquifierStorage().feeBps;
     }
 
     /**
@@ -283,13 +275,10 @@ contract LiquidUSDLiquifierOPModule is Constants, UpgradeableProxy, ModuleCheckB
     /**
      * @notice Computes the repayment fee in Liquid USD for a Liquid USD payment
      * @param liquidUsdAmount Liquid USD payment the fee is charged on
-     * @return Proportional fee on the payment plus the flat fee priced in Liquid USD
+     * @return Proportional fee on the payment
      */
     function _repaymentFee(uint256 liquidUsdAmount) internal view returns (uint256) {
-        LiquidUSDLiquifierStorage storage $ = _getLiquidUSDLiquifierStorage();
-        uint256 feeAmount = (liquidUsdAmount * $.feeBps) / BPS_DENOMINATOR;
-        if ($.flatFee > 0) feeAmount += convertUsdToLiquidUSD($.flatFee);
-        return feeAmount;
+        return (liquidUsdAmount * _getLiquidUSDLiquifierStorage().feeBps) / BPS_DENOMINATOR;
     }
 
     function _getLiquidUSDLiquifierStorage() private pure returns (LiquidUSDLiquifierStorage storage $) {

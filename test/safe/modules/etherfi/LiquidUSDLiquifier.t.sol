@@ -286,9 +286,7 @@ contract LiquidUSDLiquifierTest is SafeTestSetup {
 
     /// @notice Verifies the fee starts at zero and a repayment then takes exactly the converted amount and emits no fee event.
     function test_RepayUsingLiquidUSD_ZeroFeeByDefault() public {
-        (uint16 feeBps, uint128 flatFee) = liquidUSDLiquifier.getRepaymentFee();
-        assertEq(feeBps, 0, "fee bps not zero");
-        assertEq(flatFee, 0, "flat fee not zero");
+        assertEq(liquidUSDLiquifier.getRepaymentFee(), 0, "fee bps not zero");
 
         uint256 usdAmount = 10e6;
         uint256 expectedLiquidUsd = liquidUSDLiquifier.convertUsdToLiquidUSD(usdAmount);
@@ -306,16 +304,15 @@ contract LiquidUSDLiquifierTest is SafeTestSetup {
         assertEq(_countFeeEvents(), 0, "fee event emitted at 0 bps");
     }
 
-    /// @notice Verifies the 2-argument repayment charges the proportional and flat fee on top and emits both events.
+    /// @notice Verifies the 2-argument repayment charges the fee on top and emits both events.
     function test_RepayUsingLiquidUSD_ChargesFeeOnTop() public {
         uint16 feeBps = 5;
-        uint128 flatFee = 1e6;
         vm.prank(owner);
-        liquidUSDLiquifier.setRepaymentFee(feeBps, flatFee);
+        liquidUSDLiquifier.setRepaymentFee(feeBps);
 
         uint256 usdAmount = 10e6;
         uint256 payment = liquidUSDLiquifier.convertUsdToLiquidUSD(usdAmount);
-        uint256 fee = payment * feeBps / 10_000 + liquidUSDLiquifier.convertUsdToLiquidUSD(flatFee);
+        uint256 fee = payment * feeBps / 10_000;
         (uint256 quotedPayment, uint256 quotedFee) = liquidUSDLiquifier.quoteRepay(usdAmount);
         assertEq(quotedPayment, payment, "quote payment");
         assertEq(quotedFee, fee, "quote fee");
@@ -338,7 +335,7 @@ contract LiquidUSDLiquifierTest is SafeTestSetup {
     /// @notice Verifies the bounded repayment reverts when payment plus fee exceeds the maximum and passes at exactly it.
     function test_RepayUsingLiquidUSD_RevertsWhenPaymentExceedsMax() public {
         vm.prank(owner);
-        liquidUSDLiquifier.setRepaymentFee(5, 0);
+        liquidUSDLiquifier.setRepaymentFee(5);
 
         uint256 usdAmount = 10e6;
         (uint256 payment, uint256 fee) = liquidUSDLiquifier.quoteRepay(usdAmount);
@@ -372,7 +369,7 @@ contract LiquidUSDLiquifierTest is SafeTestSetup {
     /// @notice Verifies an oversized repayment charges the fee only on the debt actually repaid.
     function test_RepayUsingLiquidUSD_FeeOnlyOnDebtRepaid() public {
         vm.prank(owner);
-        liquidUSDLiquifier.setRepaymentFee(5, 0);
+        liquidUSDLiquifier.setRepaymentFee(5);
         deal(address(USDC), address(liquidUSDLiquifier), initialDebtAmount + 10e6);
 
         uint256 debt = debtManager.borrowingOf(address(safe), address(USDC));
@@ -390,46 +387,46 @@ contract LiquidUSDLiquifierTest is SafeTestSetup {
     /// @notice Verifies a fee that leaves a legacy safe unhealthy reverts the repayment.
     function test_RepayUsingLiquidUSD_RevertsWhenFeeLeavesLegacySafeUnhealthy() public {
         vm.startPrank(owner);
-        debtManager.setCollateralTokenConfig(address(LIQUID_USD), IDebtManager.CollateralTokenConfig({ ltv: 70e18, liquidationThreshold: 80e18, liquidationBonus: 4e18 }));
-        liquidUSDLiquifier.setRepaymentFee(0, 100e6);
+        debtManager.setCollateralTokenConfig(address(LIQUID_USD), IDebtManager.CollateralTokenConfig({ ltv: 95e18, liquidationThreshold: 96e18, liquidationBonus: 4e18 }));
+        liquidUSDLiquifier.setRepaymentFee(liquidUSDLiquifier.MAX_FEE_BPS());
         vm.stopPrank();
 
-        // $200 of Liquid USD supports the $100 debt. Repaying $10 and charging a $100 fee leaves
-        // $90 of collateral against $90 of debt.
+        // $106 of Liquid USD at 95% LTV supports $100.70 against the $100 debt. Repaying $50 at a 10% fee takes
+        // $55, leaving $51 of collateral supporting $48.45 against $50 of debt; without the fee $56 supports $53.20.
         deal(address(weETH), address(safe), 0);
         deal(address(USDC), address(safe), 0);
-        uint256 collateral = liquidUSDLiquifier.convertUsdToLiquidUSD(200e6);
+        uint256 collateral = liquidUSDLiquifier.convertUsdToLiquidUSD(106e6);
         deal(address(LIQUID_USD), address(safe), collateral);
         debtManager.ensureHealth(address(safe));
         uint256 debtBefore = debtManager.borrowingOf(address(safe), address(USDC));
+        assertEq(debtBefore, 100e6, "fixture: debt");
 
         vm.prank(etherFiWallet);
         vm.expectRevert(IDebtManager.AccountUnhealthy.selector);
-        liquidUSDLiquifier.repayUsingLiquidUSD(address(safe), 10e6);
+        liquidUSDLiquifier.repayUsingLiquidUSD(address(safe), 50e6);
 
         assertEq(debtManager.borrowingOf(address(safe), address(USDC)), debtBefore, "debt change not reverted");
         assertEq(LIQUID_USD.balanceOf(address(safe)), collateral, "payment not reverted");
 
         // The same repayment without the fee is a pure de-risk and passes
         vm.prank(owner);
-        liquidUSDLiquifier.setRepaymentFee(0, 0);
+        liquidUSDLiquifier.setRepaymentFee(0);
         vm.prank(etherFiWallet);
-        liquidUSDLiquifier.repayUsingLiquidUSD(address(safe), 10e6);
+        liquidUSDLiquifier.repayUsingLiquidUSD(address(safe), 50e6);
+        assertEq(debtManager.borrowingOf(address(safe), address(USDC)), debtBefore - 50e6, "debt not reduced at zero fee");
     }
 
-    /// @notice Verifies the fee setter stores both values and emits RepaymentFeeSet, accepting MAX_FEE_BPS.
+    /// @notice Verifies the fee setter stores the fee and emits RepaymentFeeSet, accepting MAX_FEE_BPS.
     function test_setRepaymentFee_emitsAndStores() public {
         uint16 maxFee = liquidUSDLiquifier.MAX_FEE_BPS();
         assertEq(maxFee, 1000, "max fee is 10%");
 
         vm.prank(owner);
         vm.expectEmit(true, true, true, true);
-        emit LiquidUSDLiquifierOPModule.RepaymentFeeSet(maxFee, 2e6);
-        liquidUSDLiquifier.setRepaymentFee(maxFee, 2e6);
+        emit LiquidUSDLiquifierOPModule.RepaymentFeeSet(maxFee);
+        liquidUSDLiquifier.setRepaymentFee(maxFee);
 
-        (uint16 feeBps, uint128 flatFee) = liquidUSDLiquifier.getRepaymentFee();
-        assertEq(feeBps, maxFee);
-        assertEq(flatFee, 2e6);
+        assertEq(liquidUSDLiquifier.getRepaymentFee(), maxFee);
     }
 
     /// @notice Verifies the fee setter rejects a proportional fee above MAX_FEE_BPS.
@@ -437,7 +434,7 @@ contract LiquidUSDLiquifierTest is SafeTestSetup {
         uint16 tooHigh = liquidUSDLiquifier.MAX_FEE_BPS() + 1;
         vm.prank(owner);
         vm.expectRevert(LiquidUSDLiquifierOPModule.FeeTooHigh.selector);
-        liquidUSDLiquifier.setRepaymentFee(tooHigh, 0);
+        liquidUSDLiquifier.setRepaymentFee(tooHigh);
     }
 
     /// @notice Verifies the fee setter needs ADMIN_TIMELOCK_ROLE: neither ADMIN_ROLE nor the wallet role opens it.
@@ -451,16 +448,15 @@ contract LiquidUSDLiquifierTest is SafeTestSetup {
 
         vm.prank(admin);
         vm.expectRevert(RoleRegistry.OnlyAdminTimelock.selector);
-        liquidUSDLiquifier.setRepaymentFee(5, 0);
+        liquidUSDLiquifier.setRepaymentFee(5);
 
         vm.prank(etherFiWallet);
         vm.expectRevert(RoleRegistry.OnlyAdminTimelock.selector);
-        liquidUSDLiquifier.setRepaymentFee(5, 0);
+        liquidUSDLiquifier.setRepaymentFee(5);
 
         vm.prank(timelock);
-        liquidUSDLiquifier.setRepaymentFee(5, 0);
-        (uint16 feeBps,) = liquidUSDLiquifier.getRepaymentFee();
-        assertEq(feeBps, 5);
+        liquidUSDLiquifier.setRepaymentFee(5);
+        assertEq(liquidUSDLiquifier.getRepaymentFee(), 5);
     }
 
     /// @notice Verifies the bounded repayment keeps the wallet-role, safe and pause gates of the 2-argument one.
