@@ -23,6 +23,17 @@ import { Constants } from "../../utils/Constants.sol";
 contract LiquidUSDLiquifierOPModule is Constants, UpgradeableProxy, ModuleCheckBalance, ModuleLendGatewaySandwich {
     using SafeERC20 for IERC20;
 
+    /// @custom:storage-location erc7201:etherfi.storage.LiquidUSDLiquifierOPModule
+    struct LiquidUSDLiquifierStorage {
+        /// @notice Proportional repayment fee in basis points of the Liquid USD payment
+        uint16 feeBps;
+        /// @notice Flat repayment fee in USDC units, charged in Liquid USD at the same price
+        uint128 flatFee;
+    }
+
+    // keccak256(abi.encode(uint256(keccak256("etherfi.storage.LiquidUSDLiquifierOPModule")) - 1)) & ~bytes32(uint256(0xff))
+    bytes32 private constant LiquidUSDLiquifierStorageLocation = 0xe796ce727c25dce2109c141d4b07704287f6dbb3731608cc02869b070d941400;
+
     /// @notice Address of the Liquid USD token
     IERC20 public constant LIQUID_USD = IERC20(0x08c6F91e2B681FaF5e17227F2a44C307b3C1364C);
 
@@ -38,6 +49,12 @@ contract LiquidUSDLiquifierOPModule is Constants, UpgradeableProxy, ModuleCheckB
     /// @notice Role identifier for Settlement Dispatcher Bridger
     bytes32 public constant SETTLEMENT_DISPATCHER_BRIDGER_ROLE = keccak256("SETTLEMENT_DISPATCHER_BRIDGER_ROLE");
 
+    /// @notice Denominator for basis point values
+    uint256 public constant BPS_DENOMINATOR = 10_000;
+
+    /// @notice Upper bound for the proportional repayment fee, 10%
+    uint16 public constant MAX_FEE_BPS = 1000;
+
     /// @notice Address of the Debt Manager
     IDebtManager public immutable debtManager;
     
@@ -51,6 +68,20 @@ contract LiquidUSDLiquifierOPModule is Constants, UpgradeableProxy, ModuleCheckB
      * @param liquidUsdAmountRepaid Amount of Liquid USD repaid
      */
     event RepaidUsingLiquidUSD(address indexed user, uint256 usdcRepaid, uint256 liquidUsdAmountRepaid);
+
+    /**
+     * @notice Emitted after RepaidUsingLiquidUSD when a repayment fee is charged on top of the payment
+     * @param user Address of the user
+     * @param feeAmount Amount of Liquid USD taken as fee, in addition to liquidUsdAmountRepaid
+     */
+    event LiquidUSDRepaymentFeeCharged(address indexed user, uint256 feeAmount);
+
+    /**
+     * @notice Emitted when the repayment fee is set
+     * @param feeBps Proportional fee in basis points of the Liquid USD payment
+     * @param flatFee Flat fee per repayment in USDC units
+     */
+    event RepaymentFeeSet(uint16 feeBps, uint128 flatFee);
 
     /**
      * @notice Emitted when Liquid USD withdrawal is requested
@@ -89,6 +120,10 @@ contract LiquidUSDLiquifierOPModule is Constants, UpgradeableProxy, ModuleCheckB
     error AmountZero();
     /// @notice Thrown when the amount is zero for Liquid USD
     error LiquidUsdAmountZero();
+    /// @notice Thrown when the proportional fee is above MAX_FEE_BPS
+    error FeeTooHigh();
+    /// @notice Thrown when the Liquid USD payment plus fee exceeds the caller's bound
+    error MaxPaymentExceeded();
 
     /**
      * @notice Contract constructor
@@ -113,25 +148,76 @@ contract LiquidUSDLiquifierOPModule is Constants, UpgradeableProxy, ModuleCheckB
     }
 
     /**
-     * @notice Repays using Liquid USD
+     * @notice Sets the repayment fee charged in Liquid USD on top of each repayment
+     * @param feeBps Proportional fee in basis points of the Liquid USD payment, at most MAX_FEE_BPS
+     * @param flatFee Flat fee per repayment in USDC units, charged in Liquid USD at the same price
+     */
+    function setRepaymentFee(uint16 feeBps, uint128 flatFee) external onlyAdminTimelock {
+        if (feeBps > MAX_FEE_BPS) revert FeeTooHigh();
+        LiquidUSDLiquifierStorage storage $ = _getLiquidUSDLiquifierStorage();
+        $.feeBps = feeBps;
+        $.flatFee = flatFee;
+        emit RepaymentFeeSet(feeBps, flatFee);
+    }
+
+    /**
+     * @notice Returns the repayment fee settings
+     * @return feeBps Proportional fee in basis points of the Liquid USD payment
+     * @return flatFee Flat fee per repayment in USDC units
+     */
+    function getRepaymentFee() external view returns (uint16 feeBps, uint128 flatFee) {
+        LiquidUSDLiquifierStorage storage $ = _getLiquidUSDLiquifierStorage();
+        return ($.feeBps, $.flatFee);
+    }
+
+    /**
+     * @notice Quotes the Liquid USD a repayment of usdAmount takes from the safe
+     * @dev Prices the full usdAmount; the repayment itself prices the debt actually repaid, which is less when
+     *      usdAmount exceeds the outstanding debt. Bind payment + fee as maxLiquidUsdAmount.
+     * @param usdAmount Amount of USD (USDC units) to repay
+     * @return liquidUsdAmount Liquid USD for the repaid amount, before fee
+     * @return feeAmount Liquid USD charged as fee on top
+     */
+    function quoteRepay(uint256 usdAmount) external view returns (uint256 liquidUsdAmount, uint256 feeAmount) {
+        liquidUsdAmount = convertUsdToLiquidUSD(usdAmount);
+        feeAmount = _repaymentFee(liquidUsdAmount);
+    }
+
+    /**
+     * @notice Repays using Liquid USD, charging the repayment fee on top
      * @param user Address of the user
      * @param usdAmount Amount of USD to repay
      * @dev Repays using Liquid USD. Blocked while the module is paused, and not re-entrant.
      */
     function repayUsingLiquidUSD(address user, uint256 usdAmount) external nonReentrant whenNotPaused onlyEtherFiSafe(user) onlyEtherFiWallet() {
         if (usdAmount == 0) revert AmountZero();
-        _repayUsingLiquidUSD(user, usdAmount);
+        _repayUsingLiquidUSD(user, usdAmount, type(uint256).max);
+    }
+
+    /**
+     * @notice Repays using Liquid USD, charging the repayment fee on top, bounded by the caller's quote
+     * @param user Address of the user
+     * @param usdAmount Amount of USD to repay
+     * @param maxLiquidUsdAmount Most Liquid USD, fee included, the safe may be charged; binds the quote the caller
+     *        priced against, so a price or fee change between quoting and mining reverts
+     * @dev Blocked while the module is paused, and not re-entrant.
+     */
+    function repayUsingLiquidUSD(address user, uint256 usdAmount, uint256 maxLiquidUsdAmount) external nonReentrant whenNotPaused onlyEtherFiSafe(user) onlyEtherFiWallet() {
+        if (usdAmount == 0) revert AmountZero();
+        _repayUsingLiquidUSD(user, usdAmount, maxLiquidUsdAmount);
     }
 
     /**
      * @notice Internal function to repay using Liquid USD
      * @param user Address of the user
      * @param usdAmount Amount of USD to repay
+     * @param maxLiquidUsdAmount Most Liquid USD, fee included, the safe may be charged
      */
-    function _repayUsingLiquidUSD(address user, uint256 usdAmount) internal {
+    function _repayUsingLiquidUSD(address user, uint256 usdAmount, uint256 maxLiquidUsdAmount) internal {
         uint256 healthFactorBefore = _gatewayHealthFactor(user);
         uint256 usdcRepaid;
-        if (cashModule.usesLendGateway(user)) {
+        bool usesLendGateway = cashModule.usesLendGateway(user);
+        if (usesLendGateway) {
             // Cap at the user's Aave debt: the gateway refunds any unconsumed repayment to the safe, and an
             // uncapped transfer would strand the liquifier's float there.
             uint256 debt = gateway().debtOf(user, address(USDC));
@@ -162,28 +248,54 @@ contract LiquidUSDLiquifierOPModule is Constants, UpgradeableProxy, ModuleCheckB
 
         if (liquidUsdAmountRepaid == 0) revert LiquidUsdAmountZero();
 
+        // The fee is charged on top, priced from the debt actually repaid, and kept by this contract
+        uint256 feeAmount = _repaymentFee(liquidUsdAmountRepaid);
+        uint256 totalPayment = liquidUsdAmountRepaid + feeAmount;
+        if (totalPayment > maxLiquidUsdAmount) revert MaxPaymentExceeded();
+
         // LiquidUSD is a listed reserve, so a gateway safe's holdings may be supplied to Aave: pull the
         // shortfall loose before reclaiming (no-op for legacy safes; engine-gated, so it still works for
         // an opted-out safe — including a matured opt-out whose unwind open borrows block — because this
         // repayment is exactly the deleveraging that unblocks it). Instead of the floor, the flow ends with
         // the not-worsened check below: a repay may never lower health, and a genuine de-risk always passes.
-        _pullAndRequire(user, address(LIQUID_USD), liquidUsdAmountRepaid);
+        _pullAndRequire(user, address(LIQUID_USD), totalPayment);
 
         address[] memory to = new address[](1);
         bytes[] memory data = new bytes[](1);
         uint256[] memory values = new uint256[](1);
 
         to[0] = address(LIQUID_USD);
-        data[0] = abi.encodeWithSelector(IERC20.approve.selector, address(this), liquidUsdAmountRepaid);
+        data[0] = abi.encodeWithSelector(IERC20.approve.selector, address(this), totalPayment);
         values[0] = 0;
 
         IEtherFiSafe(user).execTransactionFromModule(to, values, data);
 
-        LIQUID_USD.safeTransferFrom(user, address(this), liquidUsdAmountRepaid);
-        // A PriceProvider-vs-Aave gap on LiquidUSD could take more collateral than the debt it clears
+        LIQUID_USD.safeTransferFrom(user, address(this), totalPayment);
+        // A PriceProvider-vs-Aave gap on LiquidUSD, or a fee, could take more collateral than the debt it clears
         _ensureGatewayHealthNotWorsened(user, healthFactorBefore);
+        // Legacy prices both sides the same, so only a fee can lower a legacy safe's health
+        if (feeAmount > 0 && !usesLendGateway) debtManager.ensureHealth(user);
 
         emit RepaidUsingLiquidUSD(user, usdcRepaid, liquidUsdAmountRepaid);
+        if (feeAmount > 0) emit LiquidUSDRepaymentFeeCharged(user, feeAmount);
+    }
+
+    /**
+     * @notice Computes the repayment fee in Liquid USD for a Liquid USD payment
+     * @param liquidUsdAmount Liquid USD payment the fee is charged on
+     * @return Proportional fee on the payment plus the flat fee priced in Liquid USD
+     */
+    function _repaymentFee(uint256 liquidUsdAmount) internal view returns (uint256) {
+        LiquidUSDLiquifierStorage storage $ = _getLiquidUSDLiquifierStorage();
+        uint256 feeAmount = (liquidUsdAmount * $.feeBps) / BPS_DENOMINATOR;
+        if ($.flatFee > 0) feeAmount += convertUsdToLiquidUSD($.flatFee);
+        return feeAmount;
+    }
+
+    function _getLiquidUSDLiquifierStorage() private pure returns (LiquidUSDLiquifierStorage storage $) {
+        assembly {
+            $.slot := LiquidUSDLiquifierStorageLocation
+        }
     }
 
     /**

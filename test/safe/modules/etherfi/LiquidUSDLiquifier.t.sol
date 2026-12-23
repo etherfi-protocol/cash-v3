@@ -2,7 +2,7 @@
 pragma solidity ^0.8.28;
 
 import { IERC20Metadata } from "@openzeppelin/contracts/interfaces/IERC20Metadata.sol";
-import { StdStorage, stdStorage } from "forge-std/Test.sol";
+import { StdStorage, stdStorage, Vm } from "forge-std/Test.sol";
 
 import { ChainConfig } from "../../../utils/Utils.sol";
 import { SafeTestSetup, MessageHashUtils } from "../..//SafeTestSetup.t.sol";
@@ -280,6 +280,215 @@ contract LiquidUSDLiquifierTest is SafeTestSetup {
         vm.prank(owner);
         vm.expectRevert(LiquidUSDLiquifierOPModule.WithdrawFundsFailed.selector);
         liquidUSDLiquifier.withdrawFunds(address(ETH), owner, 100e6);
+    }
+
+    // ----------------------------------------------------------------- repayment fee
+
+    /// @notice Verifies the fee starts at zero and a repayment then takes exactly the converted amount and emits no fee event.
+    function test_RepayUsingLiquidUSD_ZeroFeeByDefault() public {
+        (uint16 feeBps, uint128 flatFee) = liquidUSDLiquifier.getRepaymentFee();
+        assertEq(feeBps, 0, "fee bps not zero");
+        assertEq(flatFee, 0, "flat fee not zero");
+
+        uint256 usdAmount = 10e6;
+        uint256 expectedLiquidUsd = liquidUSDLiquifier.convertUsdToLiquidUSD(usdAmount);
+        (uint256 quotedPayment, uint256 quotedFee) = liquidUSDLiquifier.quoteRepay(usdAmount);
+        assertEq(quotedPayment, expectedLiquidUsd, "quote payment");
+        assertEq(quotedFee, 0, "quote fee");
+        uint256 safeBefore = LIQUID_USD.balanceOf(address(safe));
+
+        vm.recordLogs();
+        vm.prank(etherFiWallet);
+        liquidUSDLiquifier.repayUsingLiquidUSD(address(safe), usdAmount);
+
+        assertEq(safeBefore - LIQUID_USD.balanceOf(address(safe)), expectedLiquidUsd, "fee charged at 0 bps");
+        assertEq(LIQUID_USD.balanceOf(address(liquidUSDLiquifier)), expectedLiquidUsd, "payment not received");
+        assertEq(_countFeeEvents(), 0, "fee event emitted at 0 bps");
+    }
+
+    /// @notice Verifies the 2-argument repayment charges the proportional and flat fee on top and emits both events.
+    function test_RepayUsingLiquidUSD_ChargesFeeOnTop() public {
+        uint16 feeBps = 5;
+        uint128 flatFee = 1e6;
+        vm.prank(owner);
+        liquidUSDLiquifier.setRepaymentFee(feeBps, flatFee);
+
+        uint256 usdAmount = 10e6;
+        uint256 payment = liquidUSDLiquifier.convertUsdToLiquidUSD(usdAmount);
+        uint256 fee = payment * feeBps / 10_000 + liquidUSDLiquifier.convertUsdToLiquidUSD(flatFee);
+        (uint256 quotedPayment, uint256 quotedFee) = liquidUSDLiquifier.quoteRepay(usdAmount);
+        assertEq(quotedPayment, payment, "quote payment");
+        assertEq(quotedFee, fee, "quote fee");
+
+        uint256 debtBefore = debtManager.borrowingOf(address(safe), address(USDC));
+        uint256 safeBefore = LIQUID_USD.balanceOf(address(safe));
+
+        vm.prank(etherFiWallet);
+        vm.expectEmit(true, true, true, true);
+        emit LiquidUSDLiquifierOPModule.RepaidUsingLiquidUSD(address(safe), usdAmount, payment);
+        vm.expectEmit(true, true, true, true);
+        emit LiquidUSDLiquifierOPModule.LiquidUSDRepaymentFeeCharged(address(safe), fee);
+        liquidUSDLiquifier.repayUsingLiquidUSD(address(safe), usdAmount);
+
+        assertEq(debtBefore - debtManager.borrowingOf(address(safe), address(USDC)), usdAmount, "debt not reduced by the repaid amount");
+        assertEq(safeBefore - LIQUID_USD.balanceOf(address(safe)), payment + fee, "payment plus fee not taken");
+        assertEq(LIQUID_USD.balanceOf(address(liquidUSDLiquifier)), payment + fee, "payment plus fee not received");
+    }
+
+    /// @notice Verifies the bounded repayment reverts when payment plus fee exceeds the maximum and passes at exactly it.
+    function test_RepayUsingLiquidUSD_RevertsWhenPaymentExceedsMax() public {
+        vm.prank(owner);
+        liquidUSDLiquifier.setRepaymentFee(5, 0);
+
+        uint256 usdAmount = 10e6;
+        (uint256 payment, uint256 fee) = liquidUSDLiquifier.quoteRepay(usdAmount);
+        assertGt(fee, 0, "fixture: fee must be non-zero");
+
+        vm.prank(etherFiWallet);
+        vm.expectRevert(LiquidUSDLiquifierOPModule.MaxPaymentExceeded.selector);
+        liquidUSDLiquifier.repayUsingLiquidUSD(address(safe), usdAmount, payment + fee - 1);
+
+        uint256 safeBefore = LIQUID_USD.balanceOf(address(safe));
+        vm.prank(etherFiWallet);
+        liquidUSDLiquifier.repayUsingLiquidUSD(address(safe), usdAmount, payment + fee);
+        assertEq(safeBefore - LIQUID_USD.balanceOf(address(safe)), payment + fee, "payment plus fee not taken");
+    }
+
+    /// @notice Verifies the bounded repayment at zero fee behaves like the 2-argument one.
+    function test_RepayUsingLiquidUSD_WithMax_ZeroFee() public {
+        uint256 usdAmount = 10e6;
+        uint256 payment = liquidUSDLiquifier.convertUsdToLiquidUSD(usdAmount);
+
+        vm.prank(etherFiWallet);
+        vm.expectRevert(LiquidUSDLiquifierOPModule.MaxPaymentExceeded.selector);
+        liquidUSDLiquifier.repayUsingLiquidUSD(address(safe), usdAmount, payment - 1);
+
+        vm.prank(etherFiWallet);
+        vm.expectEmit(true, true, true, true);
+        emit LiquidUSDLiquifierOPModule.RepaidUsingLiquidUSD(address(safe), usdAmount, payment);
+        liquidUSDLiquifier.repayUsingLiquidUSD(address(safe), usdAmount, payment);
+    }
+
+    /// @notice Verifies an oversized repayment charges the fee only on the debt actually repaid.
+    function test_RepayUsingLiquidUSD_FeeOnlyOnDebtRepaid() public {
+        vm.prank(owner);
+        liquidUSDLiquifier.setRepaymentFee(5, 0);
+        deal(address(USDC), address(liquidUSDLiquifier), initialDebtAmount + 10e6);
+
+        uint256 debt = debtManager.borrowingOf(address(safe), address(USDC));
+        uint256 payment = liquidUSDLiquifier.convertUsdToLiquidUSD(debt);
+        uint256 fee = payment * 5 / 10_000;
+        uint256 safeBefore = LIQUID_USD.balanceOf(address(safe));
+
+        vm.prank(etherFiWallet);
+        liquidUSDLiquifier.repayUsingLiquidUSD(address(safe), initialDebtAmount + 10e6);
+
+        assertEq(debtManager.borrowingOf(address(safe), address(USDC)), 0, "debt not cleared");
+        assertApproxEqAbs(safeBefore - LIQUID_USD.balanceOf(address(safe)), payment + fee, 2, "fee not priced from the debt repaid");
+    }
+
+    /// @notice Verifies a fee that leaves a legacy safe unhealthy reverts the repayment.
+    function test_RepayUsingLiquidUSD_RevertsWhenFeeLeavesLegacySafeUnhealthy() public {
+        vm.startPrank(owner);
+        debtManager.setCollateralTokenConfig(address(LIQUID_USD), IDebtManager.CollateralTokenConfig({ ltv: 70e18, liquidationThreshold: 80e18, liquidationBonus: 4e18 }));
+        liquidUSDLiquifier.setRepaymentFee(0, 100e6);
+        vm.stopPrank();
+
+        // $200 of Liquid USD supports the $100 debt. Repaying $10 and charging a $100 fee leaves
+        // $90 of collateral against $90 of debt.
+        deal(address(weETH), address(safe), 0);
+        deal(address(USDC), address(safe), 0);
+        uint256 collateral = liquidUSDLiquifier.convertUsdToLiquidUSD(200e6);
+        deal(address(LIQUID_USD), address(safe), collateral);
+        debtManager.ensureHealth(address(safe));
+        uint256 debtBefore = debtManager.borrowingOf(address(safe), address(USDC));
+
+        vm.prank(etherFiWallet);
+        vm.expectRevert(IDebtManager.AccountUnhealthy.selector);
+        liquidUSDLiquifier.repayUsingLiquidUSD(address(safe), 10e6);
+
+        assertEq(debtManager.borrowingOf(address(safe), address(USDC)), debtBefore, "debt change not reverted");
+        assertEq(LIQUID_USD.balanceOf(address(safe)), collateral, "payment not reverted");
+
+        // The same repayment without the fee is a pure de-risk and passes
+        vm.prank(owner);
+        liquidUSDLiquifier.setRepaymentFee(0, 0);
+        vm.prank(etherFiWallet);
+        liquidUSDLiquifier.repayUsingLiquidUSD(address(safe), 10e6);
+    }
+
+    /// @notice Verifies the fee setter stores both values and emits RepaymentFeeSet, accepting MAX_FEE_BPS.
+    function test_setRepaymentFee_emitsAndStores() public {
+        uint16 maxFee = liquidUSDLiquifier.MAX_FEE_BPS();
+        assertEq(maxFee, 1000, "max fee is 10%");
+
+        vm.prank(owner);
+        vm.expectEmit(true, true, true, true);
+        emit LiquidUSDLiquifierOPModule.RepaymentFeeSet(maxFee, 2e6);
+        liquidUSDLiquifier.setRepaymentFee(maxFee, 2e6);
+
+        (uint16 feeBps, uint128 flatFee) = liquidUSDLiquifier.getRepaymentFee();
+        assertEq(feeBps, maxFee);
+        assertEq(flatFee, 2e6);
+    }
+
+    /// @notice Verifies the fee setter rejects a proportional fee above MAX_FEE_BPS.
+    function test_setRepaymentFee_revertsOnFeeTooHigh() public {
+        uint16 tooHigh = liquidUSDLiquifier.MAX_FEE_BPS() + 1;
+        vm.prank(owner);
+        vm.expectRevert(LiquidUSDLiquifierOPModule.FeeTooHigh.selector);
+        liquidUSDLiquifier.setRepaymentFee(tooHigh, 0);
+    }
+
+    /// @notice Verifies the fee setter needs ADMIN_TIMELOCK_ROLE: neither ADMIN_ROLE nor the wallet role opens it.
+    function test_setRepaymentFee_onlyAdminTimelock() public {
+        address timelock = makeAddr("adminTimelock");
+        address admin = makeAddr("admin");
+        vm.startPrank(owner);
+        roleRegistry.grantRole(roleRegistry.ADMIN_TIMELOCK_ROLE(), timelock);
+        roleRegistry.grantRole(roleRegistry.ADMIN_ROLE(), admin);
+        vm.stopPrank();
+
+        vm.prank(admin);
+        vm.expectRevert(RoleRegistry.OnlyAdminTimelock.selector);
+        liquidUSDLiquifier.setRepaymentFee(5, 0);
+
+        vm.prank(etherFiWallet);
+        vm.expectRevert(RoleRegistry.OnlyAdminTimelock.selector);
+        liquidUSDLiquifier.setRepaymentFee(5, 0);
+
+        vm.prank(timelock);
+        liquidUSDLiquifier.setRepaymentFee(5, 0);
+        (uint16 feeBps,) = liquidUSDLiquifier.getRepaymentFee();
+        assertEq(feeBps, 5);
+    }
+
+    /// @notice Verifies the bounded repayment keeps the wallet-role, safe and pause gates of the 2-argument one.
+    function test_RepayUsingLiquidUSD_WithMax_Gates() public {
+        vm.prank(makeAddr("notEtherFiWallet"));
+        vm.expectRevert(LiquidUSDLiquifierOPModule.OnlyEtherFiWallet.selector);
+        liquidUSDLiquifier.repayUsingLiquidUSD(address(safe), 10e6, type(uint256).max);
+
+        vm.prank(etherFiWallet);
+        vm.expectRevert(LiquidUSDLiquifierOPModule.OnlyEtherFiSafe.selector);
+        liquidUSDLiquifier.repayUsingLiquidUSD(makeAddr("notASafe"), 10e6, type(uint256).max);
+
+        vm.prank(etherFiWallet);
+        vm.expectRevert(LiquidUSDLiquifierOPModule.AmountZero.selector);
+        liquidUSDLiquifier.repayUsingLiquidUSD(address(safe), 0, type(uint256).max);
+
+        vm.prank(pauser);
+        liquidUSDLiquifier.pause();
+        vm.prank(etherFiWallet);
+        vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
+        liquidUSDLiquifier.repayUsingLiquidUSD(address(safe), 10e6, type(uint256).max);
+    }
+
+    function _countFeeEvents() internal returns (uint256 count) {
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        for (uint256 i = 0; i < logs.length; i++) {
+            if (logs[i].emitter == address(liquidUSDLiquifier) && logs[i].topics[0] == LiquidUSDLiquifierOPModule.LiquidUSDRepaymentFeeCharged.selector) count++;
+        }
     }
 
     function _updateSpendingLimit(uint256 dailyLimit, uint256 monthlyLimit) internal {
