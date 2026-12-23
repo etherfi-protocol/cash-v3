@@ -384,6 +384,83 @@ contract LiquidUSDLiquifierTest is SafeTestSetup {
         assertApproxEqAbs(safeBefore - LIQUID_USD.balanceOf(address(safe)), payment + fee, 2, "fee not priced from the debt repaid");
     }
 
+    /// @notice Verifies a repayment of exactly the whole debt at 5 bps clears it and takes the payment plus the fee.
+    function test_RepayUsingLiquidUSD_FullRepayChargesFee() public {
+        vm.prank(owner);
+        liquidUSDLiquifier.setRepaymentFee(5);
+
+        uint256 debt = debtManager.borrowingOf(address(safe), address(USDC));
+        assertEq(debt, initialDebtAmount, "fixture: debt");
+        uint256 payment = liquidUSDLiquifier.convertUsdToLiquidUSD(debt);
+        uint256 fee = payment * 5 / 10_000;
+        assertGt(fee, 0, "fixture: fee must be non-zero");
+        uint256 safeBefore = LIQUID_USD.balanceOf(address(safe));
+
+        vm.prank(etherFiWallet);
+        vm.expectEmit(true, true, true, true);
+        emit LiquidUSDLiquifierOPModule.RepaidUsingLiquidUSD(address(safe), debt, payment);
+        vm.expectEmit(true, true, true, true);
+        emit LiquidUSDLiquifierOPModule.LiquidUSDRepaymentFeeCharged(address(safe), fee);
+        liquidUSDLiquifier.repayUsingLiquidUSD(address(safe), debt, payment + fee);
+
+        assertEq(debtManager.borrowingOf(address(safe), address(USDC)), 0, "debt not cleared");
+        assertEq(safeBefore - LIQUID_USD.balanceOf(address(safe)), payment + fee, "payment plus fee not taken");
+        assertEq(LIQUID_USD.balanceOf(address(liquidUSDLiquifier)), payment + fee, "payment plus fee not received");
+    }
+
+    /// @notice Pins that a repayment worth under 2,000 Liquid USD units pays no fee at 5 bps: the fee rounds down to 0.
+    function test_RepayUsingLiquidUSD_TinyRepayFeeRoundsToZero() public {
+        vm.prank(owner);
+        liquidUSDLiquifier.setRepaymentFee(5);
+
+        uint256 usdAmount = 1000; // $0.001
+        uint256 payment = liquidUSDLiquifier.convertUsdToLiquidUSD(usdAmount);
+        assertGt(payment, 0, "fixture: payment must be non-zero");
+        assertLt(payment * 5, 10_000, "fixture: 5 bps of the payment must be below one unit");
+        (uint256 quotedPayment, uint256 quotedFee) = liquidUSDLiquifier.quoteRepay(usdAmount);
+        assertEq(quotedPayment, payment, "quote payment");
+        assertEq(quotedFee, 0, "quote fee");
+
+        uint256 debtBefore = debtManager.borrowingOf(address(safe), address(USDC));
+        uint256 safeBefore = LIQUID_USD.balanceOf(address(safe));
+
+        vm.recordLogs();
+        vm.prank(etherFiWallet);
+        liquidUSDLiquifier.repayUsingLiquidUSD(address(safe), usdAmount, payment);
+
+        assertEq(debtBefore - debtManager.borrowingOf(address(safe), address(USDC)), usdAmount, "debt not reduced");
+        assertEq(safeBefore - LIQUID_USD.balanceOf(address(safe)), payment, "more than the payment taken");
+        assertEq(_countFeeEvents(), 0, "fee event emitted for a fee of 0");
+    }
+
+    /// @notice Verifies that at 5 bps a safe holding the payment but not the payment plus the fee cannot repay.
+    function test_RepayUsingLiquidUSD_RevertsWhenSafeCoversPaymentButNotFee() public {
+        vm.prank(owner);
+        liquidUSDLiquifier.setRepaymentFee(5);
+
+        uint256 usdAmount = 10e6;
+        (uint256 payment, uint256 fee) = liquidUSDLiquifier.quoteRepay(usdAmount);
+        assertGt(fee, 0, "fixture: fee must be non-zero");
+        // weETH keeps the safe healthy, so only the Liquid USD balance can stop the repayment
+        deal(address(weETH), address(safe), 1 ether);
+        deal(address(LIQUID_USD), address(safe), payment + fee - 1);
+        uint256 debtBefore = debtManager.borrowingOf(address(safe), address(USDC));
+
+        vm.prank(etherFiWallet);
+        vm.expectRevert(ModuleCheckBalance.InsufficientAvailableBalanceOnSafe.selector);
+        liquidUSDLiquifier.repayUsingLiquidUSD(address(safe), usdAmount);
+
+        assertEq(debtManager.borrowingOf(address(safe), address(USDC)), debtBefore, "debt change not reverted");
+        assertEq(LIQUID_USD.balanceOf(address(safe)), payment + fee - 1, "balance change not reverted");
+
+        // The same balance covers the repayment without the fee
+        vm.prank(owner);
+        liquidUSDLiquifier.setRepaymentFee(0);
+        vm.prank(etherFiWallet);
+        liquidUSDLiquifier.repayUsingLiquidUSD(address(safe), usdAmount);
+        assertEq(debtManager.borrowingOf(address(safe), address(USDC)), debtBefore - usdAmount, "debt not reduced at zero fee");
+    }
+
     /// @notice Verifies a fee that leaves a legacy safe unhealthy reverts the repayment.
     function test_RepayUsingLiquidUSD_RevertsWhenFeeLeavesLegacySafeUnhealthy() public {
         vm.startPrank(owner);
