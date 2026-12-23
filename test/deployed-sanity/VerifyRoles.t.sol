@@ -125,13 +125,21 @@ abstract contract VerifyRolesBase is Test {
         ids = [t.DEFAULT_ADMIN_ROLE(), t.PROPOSER_ROLE(), t.EXECUTOR_ROLE(), t.CANCELLER_ROLE()];
     }
 
-    /// @dev Every address the roles file names: the governance wallets and every role holder
+    /// @dev Every address the roles file names: the governance wallets, every timelock role holder and every registry role holder
     function _candidates() internal view returns (address[] memory all) {
         all = new address[](512);
         uint256 n;
         n = _push(all, n, stdJson.readAddress(roles, ".governance.safe"));
         n = _push(all, n, stdJson.readAddress(roles, ".governance.operatingTimelock.address"));
         n = _push(all, n, stdJson.readAddress(roles, ".governance.upgradeTimelock.address"));
+        string[2] memory timelocks = [".governance.operatingTimelock", ".governance.upgradeTimelock"];
+        string[4] memory keys = ["admins", "proposers", "executors", "cancellers"];
+        for (uint256 t = 0; t < timelocks.length; ++t) {
+            for (uint256 k = 0; k < keys.length; ++k) {
+                address[] memory holders = vm.parseJsonAddressArray(roles, string.concat(timelocks[t], ".", keys[k]));
+                for (uint256 j = 0; j < holders.length; ++j) n = _push(all, n, holders[j]);
+            }
+        }
         string[2] memory sections = [".cash.roles", ".trading.roles"];
         for (uint256 s = 0; s < sections.length; ++s) {
             string[] memory names = vm.parseJsonKeys(roles, sections[s]);
