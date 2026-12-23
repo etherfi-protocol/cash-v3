@@ -9,6 +9,14 @@ import { EtherFiStakeModule, ModuleCheckBalance } from "../../../../src/modules/
 import { ModuleBase } from "../../../../src/modules/ModuleBase.sol";
 import { IL2SyncPool } from "../../../../src/interfaces/IL2SyncPool.sol";
 
+interface IL2SyncPoolQuote {
+    function getL2ExchangeRateProvider() external view returns (address);
+}
+
+interface IL2ExchangeRateProvider {
+    function getConversionAmount(address tokenIn, uint256 amountIn) external view returns (uint256 amountOut);
+}
+
 contract EtherFiStakeModuleTest is SafeTestSetup {
     using MessageHashUtils for bytes32;
 
@@ -48,9 +56,15 @@ contract EtherFiStakeModuleTest is SafeTestSetup {
         vm.stopPrank();
     }
 
+    /// @dev weETH the live sync pool pays for `amount` ETH. The rate falls as staking rewards accrue,
+    ///      so a hardcoded minimum eventually exceeds it.
+    function _quote(uint256 amount) internal view returns (uint256) {
+        return IL2ExchangeRateProvider(IL2SyncPoolQuote(syncPool).getL2ExchangeRateProvider()).getConversionAmount(eth, amount);
+    }
+
     function test_deposit_worksWithEth_mintsWeEthToTheSafe() public {
         uint256 amount = 1 ether;
-        uint256 minReturn = 0.9 ether;
+        uint256 minReturn = _quote(amount);
         deal(address(safe), amount);
 
         bytes32 digestHash = keccak256(abi.encodePacked(
@@ -79,7 +93,7 @@ contract EtherFiStakeModuleTest is SafeTestSetup {
 
     function test_deposit_worksWithWeth_mintsWeEthToTheSafe() public {
         uint256 amount = 1 ether;
-        uint256 minReturn = 0.9 ether;
+        uint256 minReturn = _quote(amount);
         deal(address(weth), address(safe), amount);
 
         bytes32 digestHash = keccak256(abi.encodePacked(
@@ -310,7 +324,7 @@ contract EtherFiStakeModuleTest is SafeTestSetup {
     
     function test_deposit_incrementsNonce() public {
         uint256 amount = 1 ether;
-        uint256 minReturn = 0.9 ether;
+        uint256 minReturn = _quote(amount);
         deal(address(safe), amount);
         
         uint256 nonceBefore = stakeModule.getNonce(address(safe));
@@ -335,7 +349,7 @@ contract EtherFiStakeModuleTest is SafeTestSetup {
     
     function test_deposit_preventsReplayAttack() public {
         uint256 amount = 1 ether;
-        uint256 minReturn = 0.9 ether;
+        uint256 minReturn = _quote(amount);
         deal(address(safe), amount * 2); // Give enough ETH for two deposits
         
         uint256 nonce = stakeModule.getNonce(address(safe));
