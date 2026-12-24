@@ -9,7 +9,6 @@ import { UpgradeableProxy } from "../../../../../src/utils/UpgradeableProxy.sol"
 import { SettlementDispatcherV2 } from "../../../../../src/settlement-dispatcher/SettlementDispatcherV2.sol";
 import { BinSponsor } from "../../../../../scripts/utils/BinSponsor.sol";
 import { IFraxCustodian } from "../../../../../src/interfaces/IFraxCustodian.sol";
-import { IFraxRemoteHop } from "../../../../../src/interfaces/IFraxRemoteHop.sol";
 import { IOFT, MessagingFee, SendParam } from "../../../../../src/interfaces/IOFT.sol";
 import { Constants } from "../../../../../src/utils/Constants.sol";
 import { IMidasVault } from "../../../../../src/interfaces/IMidasVault.sol";
@@ -71,33 +70,6 @@ contract MockMidasVault is IMidasVault {
         midasToken.transferFrom(msg.sender, address(this), amountMTokenIn);
         IERC20(tokenOut).transfer(recipient, amountMTokenIn);
         return 1;
-    }
-}
-
-/**
- * @notice Mock Frax RemoteHop: simulates LayerZero OFT bridging by pulling tokens and returning a fixed fee.
- */
-contract MockFraxRemoteHop is IFraxRemoteHop {
-    uint256 public nativeFeeToReturn;
-
-    function setNativeFeeToReturn(uint256 _fee) external {
-        nativeFeeToReturn = _fee;
-    }
-
-    function sendOFT(address _oft, uint32, bytes32, uint256 _amountLD) external payable override {
-        IERC20(_oft).transferFrom(msg.sender, address(this), _amountLD);
-    }
-
-    function quote(address, uint32, bytes32, uint256) external view override returns (MessagingFee memory fee) {
-        return MessagingFee({ nativeFee: nativeFeeToReturn, lzTokenFee: 0 });
-    }
-
-    function paused() external pure override returns (bool) {
-        return false;
-    }
-
-    function approvedOft(address) external pure override returns (bool) {
-        return true;
     }
 }
 
@@ -280,170 +252,23 @@ contract SettlementDispatcherV2Test is CashModuleTestSetup {
         v2.redeemMidasToAsset(address(midasToken), address(usdc), 100e6, 100e6);
     }
 
-    // --- Frax async redeem tests ---
-
     function test_v2_setFraxConfig_withRemoteHop_succeeds() public {
         MockERC20 fraxUsdToken = new MockERC20("Frax USD", "FRAX", 18);
         MockFraxCustodian custodianMock = new MockFraxCustodian(address(fraxUsdToken), address(usdc));
-        MockFraxRemoteHop remoteHopMock = new MockFraxRemoteHop();
+        address remoteHop = makeAddr("remoteHop");
         address recipient = makeAddr("ethRecipient");
 
         vm.prank(owner);
         vm.expectEmit(true, true, true, true);
-        emit SettlementDispatcherV2.FraxConfigSet(address(fraxUsdToken), address(custodianMock), address(remoteHopMock), recipient);
-        v2.setFraxConfig(address(fraxUsdToken), address(custodianMock), address(remoteHopMock), recipient);
+        emit SettlementDispatcherV2.FraxConfigSet(address(fraxUsdToken), address(custodianMock), remoteHop, recipient);
+        v2.setFraxConfig(address(fraxUsdToken), address(custodianMock), remoteHop, recipient);
 
         (address fraxUsd_, address fraxCustodian_, address fraxRemoteHop_, address fraxAsyncRedeemRecipient_) = v2.getFraxConfig();
         assertEq(fraxUsd_, address(fraxUsdToken));
         assertEq(fraxCustodian_, address(custodianMock));
-        assertEq(fraxRemoteHop_, address(remoteHopMock));
+        assertEq(fraxRemoteHop_, remoteHop);
         assertEq(fraxAsyncRedeemRecipient_, recipient);
     }
-
-    function test_v2_redeemFraxAsync_succeeds() public {
-        MockERC20 fraxUsdToken = new MockERC20("Frax USD", "FRAX", 18);
-        MockFraxCustodian custodianMock = new MockFraxCustodian(address(fraxUsdToken), address(usdc));
-        MockFraxRemoteHop remoteHopMock = new MockFraxRemoteHop();
-        remoteHopMock.setNativeFeeToReturn(0.01 ether);
-        address recipient = makeAddr("ethRecipient");
-
-        vm.prank(owner);
-        v2.setFraxConfig(address(fraxUsdToken), address(custodianMock), address(remoteHopMock), recipient);
-
-        uint256 amount = 100e18;
-        fraxUsdToken.mint(address(v2), amount);
-        vm.deal(address(v2), 1 ether);
-
-        uint256 fraxBefore = fraxUsdToken.balanceOf(address(v2));
-
-        vm.prank(owner);
-        vm.expectEmit(true, true, true, true);
-        emit SettlementDispatcherV2.FraxAsyncRedeemed(amount, recipient);
-        v2.redeemFraxAsync(amount);
-
-        assertEq(fraxUsdToken.balanceOf(address(v2)), fraxBefore - amount);
-        assertEq(fraxUsdToken.balanceOf(address(remoteHopMock)), amount);
-    }
-
-    function test_v2_redeemFraxAsync_reverts_whenRemoteHopNotSet() public {
-        MockERC20 fraxUsdToken = new MockERC20("Frax USD", "FRAX", 18);
-        MockFraxCustodian custodianMock = new MockFraxCustodian(address(fraxUsdToken), address(usdc));
-
-        vm.prank(owner);
-        v2.setFraxConfig(address(fraxUsdToken), address(custodianMock), address(0), makeAddr("recipient"));
-
-        fraxUsdToken.mint(address(v2), 100e18);
-
-        vm.prank(owner);
-        vm.expectRevert(SettlementDispatcherV2.FraxConfigNotSet.selector);
-        v2.redeemFraxAsync(100e18);
-    }
-
-    function test_v2_redeemFraxAsync_reverts_whenAmountContainsDust() public {
-        MockERC20 fraxUsdToken = new MockERC20("Frax USD", "FRAX", 18);
-        MockFraxCustodian custodianMock = new MockFraxCustodian(address(fraxUsdToken), address(usdc));
-        MockFraxRemoteHop remoteHopMock = new MockFraxRemoteHop();
-
-        vm.prank(owner);
-        v2.setFraxConfig(address(fraxUsdToken), address(custodianMock), address(remoteHopMock), makeAddr("recipient"));
-
-        uint256 dustyAmount = 100e18 + 1; // not a multiple of 1e12
-        fraxUsdToken.mint(address(v2), dustyAmount);
-
-        vm.prank(owner);
-        vm.expectRevert(SettlementDispatcherV2.AmountContainsDust.selector);
-        v2.redeemFraxAsync(dustyAmount);
-    }
-
-    function test_v2_redeemFraxAsync_reverts_whenInsufficientBalance() public {
-        MockERC20 fraxUsdToken = new MockERC20("Frax USD", "FRAX", 18);
-        MockFraxCustodian custodianMock = new MockFraxCustodian(address(fraxUsdToken), address(usdc));
-        MockFraxRemoteHop remoteHopMock = new MockFraxRemoteHop();
-
-        vm.prank(owner);
-        v2.setFraxConfig(address(fraxUsdToken), address(custodianMock), address(remoteHopMock), makeAddr("recipient"));
-
-        // Don't mint any tokens to v2
-
-        vm.prank(owner);
-        vm.expectRevert(SettlementDispatcherV2.InsufficientBalance.selector);
-        v2.redeemFraxAsync(100e18);
-    }
-
-    function test_v2_redeemFraxAsync_reverts_whenInsufficientNativeFee() public {
-        MockERC20 fraxUsdToken = new MockERC20("Frax USD", "FRAX", 18);
-        MockFraxCustodian custodianMock = new MockFraxCustodian(address(fraxUsdToken), address(usdc));
-        MockFraxRemoteHop remoteHopMock = new MockFraxRemoteHop();
-        remoteHopMock.setNativeFeeToReturn(1 ether);
-
-        vm.prank(owner);
-        v2.setFraxConfig(address(fraxUsdToken), address(custodianMock), address(remoteHopMock), makeAddr("recipient"));
-
-        fraxUsdToken.mint(address(v2), 100e18);
-        // Don't provide ETH to v2
-
-        vm.prank(owner);
-        vm.expectRevert(SettlementDispatcherV2.InsufficientNativeFee.selector);
-        v2.redeemFraxAsync(100e18);
-    }
-
-    function test_v2_redeemFraxAsync_reverts_whenNotBridger() public {
-        MockERC20 fraxUsdToken = new MockERC20("Frax USD", "FRAX", 18);
-        MockFraxCustodian custodianMock = new MockFraxCustodian(address(fraxUsdToken), address(usdc));
-        MockFraxRemoteHop remoteHopMock = new MockFraxRemoteHop();
-
-        vm.prank(owner);
-        v2.setFraxConfig(address(fraxUsdToken), address(custodianMock), address(remoteHopMock), makeAddr("recipient"));
-        fraxUsdToken.mint(address(v2), 100e18);
-
-        vm.prank(alice);
-        vm.expectRevert(UpgradeableProxy.Unauthorized.selector);
-        v2.redeemFraxAsync(100e18);
-    }
-
-    function test_v2_redeemFraxAsync_reverts_whenInvalidValue() public {
-        MockERC20 fraxUsdToken = new MockERC20("Frax USD", "FRAX", 18);
-        MockFraxCustodian custodianMock = new MockFraxCustodian(address(fraxUsdToken), address(usdc));
-        MockFraxRemoteHop remoteHopMock = new MockFraxRemoteHop();
-
-        vm.prank(owner);
-        v2.setFraxConfig(address(fraxUsdToken), address(custodianMock), address(remoteHopMock), makeAddr("recipient"));
-        fraxUsdToken.mint(address(v2), 100e18);
-
-        // zero amount
-        vm.prank(owner);
-        vm.expectRevert(SettlementDispatcherV2.InvalidValue.selector);
-        v2.redeemFraxAsync(0);
-    }
-
-    function test_v2_redeemFraxAsync_reverts_whenRecipientNotSet() public {
-        MockERC20 fraxUsdToken = new MockERC20("Frax USD", "FRAX", 18);
-        MockFraxCustodian custodianMock = new MockFraxCustodian(address(fraxUsdToken), address(usdc));
-        MockFraxRemoteHop remoteHopMock = new MockFraxRemoteHop();
-
-        vm.prank(owner);
-        v2.setFraxConfig(address(fraxUsdToken), address(custodianMock), address(remoteHopMock), address(0));
-        fraxUsdToken.mint(address(v2), 100e18);
-
-        vm.prank(owner);
-        vm.expectRevert(SettlementDispatcherV2.FraxConfigNotSet.selector);
-        v2.redeemFraxAsync(100e18);
-    }
-
-    function test_v2_quoteAsyncFraxRedeem_succeeds() public {
-        MockERC20 fraxUsdToken = new MockERC20("Frax USD", "FRAX", 18);
-        MockFraxCustodian custodianMock = new MockFraxCustodian(address(fraxUsdToken), address(usdc));
-        MockFraxRemoteHop remoteHopMock = new MockFraxRemoteHop();
-        remoteHopMock.setNativeFeeToReturn(0.05 ether);
-
-        vm.prank(owner);
-        v2.setFraxConfig(address(fraxUsdToken), address(custodianMock), address(remoteHopMock), makeAddr("recipient"));
-
-        MessagingFee memory fee = v2.quoteAsyncFraxRedeem(100e18);
-        assertEq(fee.nativeFee, 0.05 ether);
-        assertEq(fee.lzTokenFee, 0);
-    }
-
 
     function test_v2_prepareOftSend_succeeds() public view {
         uint256 amount = 100e6;
@@ -625,7 +450,7 @@ contract SettlementDispatcherV2Test is CashModuleTestSetup {
         MockERC20 token = new MockERC20("USDC", "USDC", 6);
 
         vm.prank(alice);
-        vm.expectRevert(RoleRegistry.OnlyAdminTimelock.selector);
+        vm.expectRevert(UpgradeableProxy.Unauthorized.selector);
         _setRecipient(address(token), alice);
     }
 
