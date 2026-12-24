@@ -1042,7 +1042,7 @@ contract TopUpFactoryTest is Test, Constants {
     }
     
     function test_baseTestSetUp() public {
-        vm.createSelectFork("https://mainnet.base.org");
+        vm.createSelectFork("https://mainnet.base.org", 74_618_000);
 
         owner = makeAddr("owner");
         admin = makeAddr("admin");
