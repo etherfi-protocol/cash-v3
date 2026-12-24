@@ -9,6 +9,60 @@ import { UUPSProxy } from "../src/UUPSProxy.sol";
 import { RoleRegistry } from "../src/role-registry/RoleRegistry.sol";
 import { EtherFiPlaceholder } from "../src/utils/EtherFiPlaceholder.sol";
 
+/// @title ReserveBatch
+/// @notice Does every reservation deployment inside its constructor, so one transaction either
+///         reserves both addresses or reverts and leaves the CREATE3 deployers unused.
+/// @dev The Solady CREATE3 deployer does not revert when its inner CREATE fails, and a failed
+///      CREATE still uses up the deployer's nonce, which makes the target address unreachable
+///      for good. Sending the steps as separate transactions lost both addresses on Metis that
+///      way. Checking the code inside the same transaction turns that failure into a revert.
+contract ReserveBatch {
+    address constant NICKS_FACTORY = 0x4e59b44847b379578588920cA78FbF26c0B4956C;
+
+    // Runtime code hashes of the two implementations, as deployed on the chains reserved so far.
+    bytes32 constant ROLE_REGISTRY_IMPL_CODEHASH = 0xf12a168e66b56f8f49a12ee53b9a086fa177bdee2160d89e503ef58c99d49342;
+    bytes32 constant PLACEHOLDER_IMPL_CODEHASH = 0x07b0351d35b528f9b173e2321852be64e74e1aae0beff9c73a1600b13b9d085b;
+
+    constructor(address owner, bytes32 saltRoleRegistryImpl, bytes32 saltRoleRegistryProxy, bytes32 saltPlaceholderImpl, bytes32 saltSafeFactoryProxy) {
+        require(NICKS_FACTORY.code.length > 0, "Nick's factory not deployed on this chain");
+
+        address roleRegistry = CREATE3.predictDeterministicAddress(saltRoleRegistryProxy, NICKS_FACTORY);
+        address safeFactory = CREATE3.predictDeterministicAddress(saltSafeFactoryProxy, NICKS_FACTORY);
+        require(roleRegistry.code.length == 0, "RoleRegistry address already has code");
+        require(safeFactory.code.length == 0, "SafeFactory address already has code");
+
+        // The implementation salts are public too, so code found at those addresses is only
+        // accepted when it is the code this script deploys.
+        address roleRegistryImpl = _deployImpl(abi.encodePacked(type(RoleRegistry).creationCode, abi.encode(address(0))), saltRoleRegistryImpl, ROLE_REGISTRY_IMPL_CODEHASH);
+        address placeholderImpl = _deployImpl(type(EtherFiPlaceholder).creationCode, saltPlaceholderImpl, PLACEHOLDER_IMPL_CODEHASH);
+
+        _deploy(abi.encodePacked(type(UUPSProxy).creationCode, abi.encode(roleRegistryImpl, abi.encodeCall(RoleRegistry.initialize, (owner)))), saltRoleRegistryProxy);
+        _deploy(abi.encodePacked(type(UUPSProxy).creationCode, abi.encode(placeholderImpl, abi.encodeCall(EtherFiPlaceholder.initialize, (roleRegistry)))), saltSafeFactoryProxy);
+
+        require(RoleRegistry(roleRegistry).owner() == owner, "RoleRegistry wrong owner");
+    }
+
+    function _deployImpl(bytes memory creationCode, bytes32 salt, bytes32 expectedCodehash) internal returns (address deployed) {
+        deployed = CREATE3.predictDeterministicAddress(salt, NICKS_FACTORY);
+        if (deployed.code.length == 0) _deploy(creationCode, salt);
+        require(deployed.codehash == expectedCodehash, "implementation code mismatch");
+    }
+
+    function _deploy(bytes memory creationCode, bytes32 salt) internal {
+        address deployed = CREATE3.predictDeterministicAddress(salt, NICKS_FACTORY);
+        address proxy = address(uint160(uint256(keccak256(abi.encodePacked(hex"ff", NICKS_FACTORY, salt, CREATE3.PROXY_INITCODE_HASH)))));
+
+        bool ok;
+        if (proxy.code.length == 0) {
+            (ok,) = NICKS_FACTORY.call(abi.encodePacked(salt, hex"67363d3d37363d34f03d5260086018f3"));
+            require(ok && proxy.code.length > 0, "CREATE3 proxy deploy failed");
+        }
+
+        (ok,) = proxy.call(creationCode);
+        require(ok && deployed.code.length > 0, "CREATE3 contract deploy failed");
+    }
+}
+
 /// @title ReserveAddresses
 /// @notice Deploys RoleRegistry + SafeFactory placeholder at deterministic addresses to reserve
 ///         prod CREATE3 salts on chains where the protocol is not yet deployed.
@@ -31,28 +85,6 @@ contract ReserveAddresses is Script {
     bytes32 constant SALT_ROLE_REGISTRY_IMPL  = keccak256("ReserveAddresses.RoleRegistryImpl");
     bytes32 constant SALT_PLACEHOLDER_IMPL    = keccak256("ReserveAddresses.EtherFiPlaceholderImpl");
 
-    function deployCreate3(bytes memory creationCode, bytes32 salt) internal returns (address deployed) {
-        deployed = CREATE3.predictDeterministicAddress(salt, NICKS_FACTORY);
-
-        if (deployed.code.length > 0) {
-            console.log("  [SKIP] already deployed at", deployed);
-            return deployed;
-        }
-
-        address proxy = address(uint160(uint256(keccak256(abi.encodePacked(hex"ff", NICKS_FACTORY, salt, CREATE3.PROXY_INITCODE_HASH)))));
-
-        bool ok;
-        if (proxy.code.length == 0) {
-            (ok,) = NICKS_FACTORY.call(abi.encodePacked(salt, hex"67363d3d37363d34f03d5260086018f3"));
-            require(ok, "CREATE3 proxy deploy failed");
-        }
-
-        (ok,) = proxy.call(creationCode);
-        require(ok, "CREATE3 contract deploy failed");
-
-        require(deployed.code.length > 0, "CREATE3 deployment verification failed");
-    }
-
     function run() public {
         uint256 deployerPrivateKey = vm.envUint("PRIVATE_KEY");
 
@@ -60,50 +92,18 @@ contract ReserveAddresses is Script {
         console.log("Chain ID:", block.chainid);
         console.log("Owner:", OWNER);
 
-        require(NICKS_FACTORY.code.length > 0, "Nick's factory not deployed on this chain");
-
         address predictedRoleRegistry = CREATE3.predictDeterministicAddress(SALT_ROLE_REGISTRY_PROXY, NICKS_FACTORY);
         address predictedSafeFactory = CREATE3.predictDeterministicAddress(SALT_SAFE_FACTORY_PROXY, NICKS_FACTORY);
         console.log("Predicted RoleRegistry:", predictedRoleRegistry);
         console.log("Predicted SafeFactory: ", predictedSafeFactory);
 
+        // One transaction: the ReserveBatch constructor deploys and checks everything, or reverts.
         vm.startBroadcast(deployerPrivateKey);
-
-        // ── 1. Deploy RoleRegistry (real impl, OWNER as owner) ──
-        // NOTE: etherFiDataProvider is address(0) because this is a placeholder impl for address reservation only.
-        //       A new impl with the real etherFiDataProvider must be deployed when upgrading to production.
-        console.log("1. Deploying RoleRegistry...");
-        address roleRegistryImpl = deployCreate3(
-            abi.encodePacked(type(RoleRegistry).creationCode, abi.encode(address(0))),
-            SALT_ROLE_REGISTRY_IMPL
-        );
-        address roleRegistry = deployCreate3(
-            abi.encodePacked(
-                type(UUPSProxy).creationCode,
-                abi.encode(roleRegistryImpl, abi.encodeCall(RoleRegistry.initialize, (OWNER)))
-            ),
-            SALT_ROLE_REGISTRY_PROXY
-        );
-        console.log("  RoleRegistry impl: ", roleRegistryImpl);
-        console.log("  RoleRegistry proxy:", roleRegistry);
-
-        // ── 2. Deploy SafeFactory placeholder (upgradeable, controlled by RoleRegistry) ──
-        console.log("2. Deploying SafeFactory placeholder...");
-        address placeholderImpl = deployCreate3(
-            abi.encodePacked(type(EtherFiPlaceholder).creationCode),
-            SALT_PLACEHOLDER_IMPL
-        );
-        address safeFactory = deployCreate3(
-            abi.encodePacked(
-                type(UUPSProxy).creationCode,
-                abi.encode(placeholderImpl, abi.encodeCall(EtherFiPlaceholder.initialize, (predictedRoleRegistry)))
-            ),
-            SALT_SAFE_FACTORY_PROXY
-        );
-        console.log("  Placeholder impl:  ", placeholderImpl);
-        console.log("  SafeFactory proxy: ", safeFactory);
-
+        new ReserveBatch(OWNER, SALT_ROLE_REGISTRY_IMPL, SALT_ROLE_REGISTRY_PROXY, SALT_PLACEHOLDER_IMPL, SALT_SAFE_FACTORY_PROXY);
         vm.stopBroadcast();
+
+        address roleRegistry = predictedRoleRegistry;
+        address safeFactory = predictedSafeFactory;
 
         // ── 3. Verification ──
         console.log("");
