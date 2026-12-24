@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.28;
+
+import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import { ReentrancyGuardTransient } from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
+
+/**
+ * @title EnsoSwapExecutor
+ * @author ether.fi
+ * @notice Runs one Enso swap for its caller and enforces the minimum on what the route delivered.
+ * @dev `EnsoSwapModule` has the safe call this for keeper-routed swaps, so the router's caller and the
+ *      route's receiver are this contract and not the safe. Output is this contract's own balance
+ *      change: nothing else pays it, so a route cannot pass the minimum with tokens the safe already
+ *      owned. It keeps no state and holds no funds between calls, so it needs no access control: a
+ *      caller can only swap tokens it approved, and gets the result back.
+ */
+contract EnsoSwapExecutor is ReentrancyGuardTransient {
+    using SafeERC20 for IERC20;
+
+    /// @notice Reverts when the router call fails, whatever the route's own reason.
+    error RouteFailed();
+    /// @notice Reverts when the route delivers less than `minOut` to this contract.
+    error InsufficientOutputAmount();
+
+    /**
+     * @notice Pulls `srcAmount` from the caller, swaps it through `router`, and returns the result.
+     * @param router Enso router to approve and call
+     * @param srcToken Input token; the caller must have approved this contract for `srcAmount`
+     * @param srcAmount Input amount
+     * @param dstToken Output token; the route must send it to this contract
+     * @param swapData Router calldata
+     * @param minOut Minimum `dstToken` the route must deliver to this contract
+     * @custom:throws RouteFailed if the router call reverts
+     * @custom:throws InsufficientOutputAmount if the route delivers less than `minOut`
+     */
+    function swap(address router, address srcToken, uint256 srcAmount, address dstToken, bytes calldata swapData, uint256 minOut) external nonReentrant {
+        uint256 balanceBefore = IERC20(dstToken).balanceOf(address(this));
+        IERC20(srcToken).safeTransferFrom(msg.sender, address(this), srcAmount);
+        IERC20(srcToken).forceApprove(router, srcAmount);
+        (bool success,) = router.call(swapData);
+        if (!success) revert RouteFailed();
+        IERC20(srcToken).forceApprove(router, 0);
+
+        uint256 amountOut = IERC20(dstToken).balanceOf(address(this)) - balanceBefore;
+        if (amountOut < minOut) revert InsufficientOutputAmount();
+        IERC20(dstToken).safeTransfer(msg.sender, amountOut);
+        uint256 unspent = IERC20(srcToken).balanceOf(address(this));
+        if (unspent != 0) IERC20(srcToken).safeTransfer(msg.sender, unspent);
+    }
+}

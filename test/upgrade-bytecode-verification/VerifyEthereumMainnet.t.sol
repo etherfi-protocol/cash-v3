@@ -63,7 +63,7 @@ contract VerifyEthereumMainnetBytecode is TradingStackBytecode, RoleRegateProdCo
 
     function test_verifyBytecode_TradingEnsoSwapModule() public {
         vm.skip(_getImpl(_tradingAddr("EnsoSwapModule")) == PRE_FRESH_ENSO_IMPL); // live until the TRA-114 upgrade; drop after it executes
-        address local = address(new EnsoSwapModule(_tradingAddr("EtherFiDataProvider"), _tradingAddr("TradingSafeFactory")));
+        address local = address(new EnsoSwapModule(_tradingAddr("EtherFiDataProvider"), _tradingAddr("TradingSafeFactory"), address(0)));
         _verify("trading EnsoSwapModule", _getImpl(_tradingAddr("EnsoSwapModule")), local);
     }
 

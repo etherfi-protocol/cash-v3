@@ -6,6 +6,7 @@ import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/Mes
 import { CREATE3 } from "solady/utils/CREATE3.sol";
 
 import { UUPSProxy } from "../../../../../src/UUPSProxy.sol";
+import { EnsoSwapExecutor } from "../../../../../src/enso/EnsoSwapExecutor.sol";
 import { EnsoSwapModule } from "../../../../../src/enso/EnsoSwapModule.sol";
 import { ModuleCheckBalance } from "../../../../../src/modules/ModuleCheckBalance.sol";
 import { CashGatewayTestSetup } from "./CashGatewayTestSetup.t.sol";
@@ -44,6 +45,7 @@ contract EnsoSwapGatewayTest is CashGatewayTestSetup {
     EnsoSwapModule internal swapModule;
     EnsoRouterStub internal router;
     address internal keeper = makeAddr("keeper");
+    EnsoSwapExecutor internal executor;
     address internal tradingSafeFactory = makeAddr("tradingSafeFactory");
     address internal destinationRecipient;
 
@@ -55,7 +57,8 @@ contract EnsoSwapGatewayTest is CashGatewayTestSetup {
 
         destinationRecipient = CREATE3.predictDeterministicAddress(keccak256(abi.encode("TradingSafe", address(safe))), tradingSafeFactory);
         router = new EnsoRouterStub();
-        address impl = address(new EnsoSwapModule(address(dataProvider), tradingSafeFactory));
+        executor = new EnsoSwapExecutor();
+        address impl = address(new EnsoSwapModule(address(dataProvider), tradingSafeFactory, address(executor)));
         swapModule = EnsoSwapModule(address(new UUPSProxy(
             impl,
             abi.encodeWithSelector(EnsoSwapModule.initialize.selector, address(roleRegistry), address(router))
@@ -93,6 +96,45 @@ contract EnsoSwapGatewayTest is CashGatewayTestSetup {
         assertEq(usdc.balanceOf(address(safe)), 0, "input not consumed by the router");
         assertApproxEqAbs(gw.suppliedOf(address(safe), address(weETH)), OUT_AMOUNT, 1, "output not re-supplied to Aave");
         assertEq(weETH.balanceOf(address(safe)), 0, "output left loose in safe");
+    }
+
+    // The keeper-routed path keeps both bookends: the input comes out of Aave at request, the route runs
+    // through the executor, and the output it hands back is re-supplied as collateral.
+    function test_executeKeeperSwap_sourcesInputFromAaveAndResuppliesOutput() public {
+        _supplyToGateway(address(safe), address(usdc), SRC_AMOUNT);
+        deal(address(weETH), address(router), OUT_AMOUNT);
+        bytes32 keeperRole = swapModule.ENSO_SWAP_KEEPER_ROLE();
+        vm.prank(owner);
+        roleRegistry.grantRole(keeperRole, keeper);
+
+        EnsoSwapModule.Order memory order = _sameChainOrderToSafe();
+        order.deadline = block.timestamp + 1 hours; // a keeper-routed order may stay open for an hour at most
+        uint256 nonce = safe.nonce();
+        bytes32 digest = keccak256(abi.encodePacked(
+            keccak256("EnsoSwapModule.requestKeeperSwap"),
+            block.chainid,
+            address(swapModule),
+            nonce,
+            address(safe),
+            abi.encode(order),
+            swapModule.getEnsoRouter()
+        )).toEthSignedMessageHash();
+        (address[] memory signers, bytes[] memory sigs) = _twoSig(digest);
+        swapModule.requestKeeperSwap(address(safe), order, signers, sigs);
+        assertEq(usdc.balanceOf(address(safe)), SRC_AMOUNT, "input not loose after request");
+
+        _warpPastDelay();
+        bytes memory route = abi.encodeCall(
+            EnsoRouterStub.swapTo, (address(usdc), SRC_AMOUNT, address(weETH), address(executor), OUT_AMOUNT)
+        );
+        bytes32 swapId = keccak256(abi.encode(block.chainid, address(swapModule), address(safe), nonce, order));
+        vm.prank(keeper);
+        swapModule.executeKeeperSwap(address(safe), swapId, route, OUT_AMOUNT);
+
+        assertEq(usdc.balanceOf(address(safe)), 0, "input not consumed by the router");
+        assertApproxEqAbs(gw.suppliedOf(address(safe), address(weETH)), OUT_AMOUNT, 1, "output not re-supplied to Aave");
+        assertEq(weETH.balanceOf(address(safe)), 0, "output left loose in safe");
+        assertEq(weETH.balanceOf(address(executor)), 0, "output left in the executor");
     }
 
     // The execute-time front bookend: the input was loose at request (no pull), then got supplied into

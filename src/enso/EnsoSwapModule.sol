@@ -13,6 +13,7 @@ import { ModuleBase } from "../modules/ModuleBase.sol";
 import { ModuleCheckBalance } from "../modules/ModuleCheckBalance.sol";
 import { ModuleLendGatewaySandwich } from "../modules/ModuleLendGatewaySandwich.sol";
 import { UpgradeableProxy } from "../utils/UpgradeableProxy.sol";
+import { EnsoSwapExecutor } from "./EnsoSwapExecutor.sol";
 
 /**
  * @title EnsoSwapModule
@@ -25,10 +26,10 @@ import { UpgradeableProxy } from "../utils/UpgradeableProxy.sol";
  *         approve the pinned Enso Router and forward the calldata.
  *         Native-fee routes use `requestSwapWithNativeFee`; the exact signed fee is supplied
  *         by the keeper at execution and forwarded through the safe to the Enso Router.
- *         Held same-chain swaps can instead use requestFreshSwap. The signed intent binds the
+ *         Held same-chain swaps can instead use requestKeeperSwap. The signed intent binds the
  *         order and the pinned router but no route. Only a keeper holding
- *         ENSO_SWAP_EXECUTOR_ROLE may supply the route, at execution.
- * @dev For legacy routes the Enso calldata (`swapData`) is built off-chain by the BE via the Enso Route/Bundle
+ *         ENSO_SWAP_KEEPER_ROLE may supply the route, at execution, and it runs through EnsoSwapExecutor.
+ * @dev For signed routes the Enso calldata (`swapData`) is built off-chain by the BE via the Enso Route/Bundle
  *      API with the `router` routing strategy and stored at request time, then forwarded
  *      verbatim. The signed `order.recipient` is restricted to the user's Cash Safe /
  *      Trading Safe pair, but the opaque route calldata is not decoded. Off-chain monitoring
@@ -84,7 +85,8 @@ contract EnsoSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySand
         address target;
         uint256 nativeFee;
         bool hasWithdrawalHold;
-        bool freshRoute; // False for every order stored before this upgrade.
+        /// @dev True when the keeper supplies the route at execution. False for a signed-route order.
+        bool keeperRouted;
     }
 
     /// @custom:storage-location erc7201:etherfi.storage.EnsoSwapModule
@@ -98,18 +100,22 @@ contract EnsoSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySand
     // keccak256(abi.encode(uint256(keccak256("etherfi.storage.EnsoSwapModule")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant EnsoSwapModuleStorageLocation = 0x5a12820f7ccffa3b7965b81854504b7b9081737c3d6393e92a0a755ce6314400;
 
-    /// @notice Keepers allowed to supply the route for a fresh order.
-    bytes32 public constant ENSO_SWAP_EXECUTOR_ROLE = keccak256("ENSO_SWAP_EXECUTOR_ROLE");
+    /// @notice Role that may supply the route for a keeper-routed order.
+    bytes32 public constant ENSO_SWAP_KEEPER_ROLE = keccak256("ENSO_SWAP_KEEPER_ROLE");
 
     /// @notice Reverts when an order is executed through the entry point of the other mode.
     error WrongSwapMode();
     /// @notice Reverts when the stored order is not the one the keeper quoted for.
     error UnexpectedSwapId();
-    /// @notice Reverts when the caller of `executeFreshSwap` lacks ENSO_SWAP_EXECUTOR_ROLE.
-    error UnauthorizedExecutor();
+    /// @notice Reverts when the caller of `executeKeeperSwap` lacks ENSO_SWAP_KEEPER_ROLE.
+    error UnauthorizedKeeper();
+
+    /// @dev Longest a keeper-routed order may stay open, hold included. Bounds how long a leaked
+    ///      keeper key could fill an open order at its floor.
+    uint256 private constant KEEPER_SWAP_MAX_WINDOW = 1 hours;
 
     /// @dev Domain-separator-style prefixes for the digest the user signs.
-    bytes32 private constant REQUEST_FRESH_SWAP_SIG = keccak256("EnsoSwapModule.requestFreshSwap");
+    bytes32 private constant REQUEST_KEEPER_SWAP_SIG = keccak256("EnsoSwapModule.requestKeeperSwap");
     bytes32 private constant REQUEST_SWAP_SIG = keccak256("EnsoSwapModule.requestSwap");
     bytes32 private constant REQUEST_SWAP_WITH_NATIVE_FEE_SIG = keccak256("EnsoSwapModule.requestSwapWithNativeFee");
     bytes32 private constant CANCEL_SWAP_SIG = keccak256("EnsoSwapModule.cancelSwap");
@@ -117,6 +123,9 @@ contract EnsoSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySand
 
     /// @notice TradingSafeFactory address on the trading chain; the CREATE3 deployer of each user's Trading Safe.
     address private immutable tradingSafeFactory;
+
+    /// @notice EnsoSwapExecutor that runs keeper-routed swaps; zero where there is no CashModule.
+    address public immutable keeperSwapExecutor;
 
     /// @dev `swapId` is the second topic on every lifecycle event so consumers can filter or
     ///      join a swap's request/execute/cancel by id.
@@ -154,13 +163,14 @@ contract EnsoSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySand
     error InvalidRecipient();
 
     /// @dev Immutables (`etherFiDataProvider`, `cashModule` via ModuleCheckBalance, and
-    ///      `tradingSafeFactory`) live in the IMPLEMENTATION's code — every upgrade impl must
+    ///      `tradingSafeFactory`, `keeperSwapExecutor`) live in the IMPLEMENTATION's code — every upgrade impl must
     ///      be constructed with the same dependencies. `cashModule` is zero where there is no
     ///      card spending (and therefore no lend gateway).
     /// @custom:oz-upgrades-unsafe-allow constructor
-    constructor(address _etherFiDataProvider, address _tradingSafeFactory) ModuleBase(_etherFiDataProvider) ModuleCheckBalance(_etherFiDataProvider) {
+    constructor(address _etherFiDataProvider, address _tradingSafeFactory, address _keeperSwapExecutor) ModuleBase(_etherFiDataProvider) ModuleCheckBalance(_etherFiDataProvider) {
         if (_tradingSafeFactory == address(0)) revert InvalidInput();
         tradingSafeFactory = _tradingSafeFactory;
+        keeperSwapExecutor = _keeperSwapExecutor;
         _disableInitializers();
     }
 
@@ -242,22 +252,37 @@ contract EnsoSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySand
         _storeAndDispatch(safe, order, swapData, nativeFee, nonce);
     }
 
-    /// @notice Authorize a held same-chain swap whose route the keeper supplies at execution.
-    function requestFreshSwap(address safe, Order calldata order, address[] calldata signers, bytes[] calldata signatures) external nonReentrant whenNotPaused onlyEtherFiSafe(safe) {
+    /**
+     * @notice Stores a user-signed held swap with no route. The keeper supplies the route at execution.
+     * @dev Only for a same-chain swap of a held ERC-20 input, paid back to `safe`. The signature covers
+     *      the order and the pinned router, so the keeper chooses the path but not the venue or the floor.
+     *      Places the CashModule hold, so the order can execute only after the withdrawal delay.
+     * @param safe EtherFi Safe that owns the input and receives the output
+     * @param order Signed swap terms; `minOut` is the floor no keeper route may go below
+     * @param signers Safe owners who signed
+     * @param signatures Signatures over the keeper-swap digest, one per signer
+     * @custom:throws InvalidInput if the order is not a same-chain ERC-20 swap of a held input back to `safe`,
+     *                or its deadline is more than one hour away
+     * @custom:throws OrderAlreadyActive if `safe` already has a stored swap
+     * @custom:throws DeadlineBeforeWithdrawalDelay if the order expires before the hold matures
+     * @custom:throws InvalidSignatures if the signatures do not meet the safe's threshold
+     */
+    function requestKeeperSwap(address safe, Order calldata order, address[] calldata signers, bytes[] calldata signatures) external nonReentrant whenNotPaused onlyEtherFiSafe(safe) {
         _validateRequest(safe, order);
-        if (order.dstChainId != block.chainid || order.recipient != safe || order.srcToken == order.dstToken || order.srcToken == NATIVE_TOKEN) revert InvalidInput();
+        if (order.dstChainId != block.chainid || order.recipient != safe || order.srcToken == order.dstToken || order.srcToken == NATIVE_TOKEN || order.dstToken == NATIVE_TOKEN) revert InvalidInput();
         if (!_requiresSolvencyHold(safe, order.srcToken)) revert InvalidInput();
+        if (order.deadline > block.timestamp + KEEPER_SWAP_MAX_WINDOW) revert InvalidInput();
         EnsoSwapModuleStorage storage $ = _getEnsoSwapModuleStorage();
         uint256 nonce = IEtherFiSafe(safe).useNonce();
-        bytes32 digest = keccak256(abi.encodePacked(REQUEST_FRESH_SWAP_SIG, block.chainid, address(this), nonce, safe, abi.encode(order), $.ensoRouter)).toEthSignedMessageHash();
+        bytes32 digest = keccak256(abi.encodePacked(REQUEST_KEEPER_SWAP_SIG, block.chainid, address(this), nonce, safe, abi.encode(order), $.ensoRouter)).toEthSignedMessageHash();
         if (!IEtherFiSafe(safe).checkSignatures(digest, signers, signatures)) revert InvalidSignatures();
         bytes32 swapId = keccak256(abi.encode(block.chainid, address(this), safe, nonce, order));
-        $.swaps[safe] = StoredSwap({ order: order, swapData: "", swapId: swapId, target: $.ensoRouter, nativeFee: 0, hasWithdrawalHold: true, freshRoute: true });
+        $.swaps[safe] = StoredSwap({ order: order, swapData: "", swapId: swapId, target: $.ensoRouter, nativeFee: 0, hasWithdrawalHold: true, keeperRouted: true });
         _emitSwapRequested(safe, swapId, order);
         cashModule.requestWithdrawalByModule(safe, order.srcToken, order.srcAmount);
     }
 
-    /// @dev Shared request validation, split out to keep `requestSwap` under the legacy stack limit.
+    /// @dev Shared request validation, split out to keep `requestSwap` under the stack limit.
     function _validateRequest(address safe, Order calldata order) internal view {
         EnsoSwapModuleStorage storage $ = _getEnsoSwapModuleStorage();
         if (order.srcToken == address(0) || order.srcAmount == 0 || order.recipient == address(0) || order.deadline <= block.timestamp) revert InvalidInput();
@@ -280,7 +305,7 @@ contract EnsoSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySand
         EnsoSwapModuleStorage storage $ = _getEnsoSwapModuleStorage();
         bytes32 swapId = keccak256(abi.encode(block.chainid, address(this), safe, nonce, order));
         bool hasWithdrawalHold = _requiresSolvencyHold(safe, order.srcToken);
-        $.swaps[safe] = StoredSwap({ order: order, swapData: swapData, swapId: swapId, target: $.ensoRouter, nativeFee: nativeFee, hasWithdrawalHold: hasWithdrawalHold, freshRoute: false });
+        $.swaps[safe] = StoredSwap({ order: order, swapData: swapData, swapId: swapId, target: $.ensoRouter, nativeFee: nativeFee, hasWithdrawalHold: hasWithdrawalHold, keeperRouted: false });
 
         _emitSwapRequested(safe, swapId, order);
         if (nativeFee != 0) emit NativeFeeRequested(safe, swapId, nativeFee);
@@ -308,23 +333,38 @@ contract EnsoSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySand
     function executeSwap(address safe) public payable nonReentrant whenNotPaused onlyEtherFiSafe(safe) {
         EnsoSwapModuleStorage storage $ = _getEnsoSwapModuleStorage();
         StoredSwap memory swap = $.swaps[safe];
-        if (swap.freshRoute) revert WrongSwapMode();
+        if (swap.keeperRouted) revert WrongSwapMode();
         _execute(safe, swap);
     }
 
-    /// @notice Runs a fresh order on a route the keeper quoted now, with the safe as sender and receiver.
-    function executeFreshSwap(address safe, bytes32 expectedSwapId, bytes calldata swapData, uint256 freshMinOut) external nonReentrant whenNotPaused onlyEtherFiSafe(safe) {
-        if (!IRoleRegistry(etherFiDataProvider.roleRegistry()).hasRole(ENSO_SWAP_EXECUTOR_ROLE, msg.sender)) revert UnauthorizedExecutor();
+    /**
+     * @notice Executes the keeper-routed swap stored for `safe` on a route the keeper supplies now.
+     * @dev The safe swaps through `keeperSwapExecutor`, which enforces the floor on its own balance.
+     *      The swap must deliver at least the higher of the signed `minOut` and `keeperMinOut`.
+     * @param safe EtherFi Safe whose stored swap to execute
+     * @param expectedSwapId Id of the order the keeper quoted for, so a replaced order is never filled
+     * @param swapData Router calldata that sends the output to `keeperSwapExecutor`
+     * @param keeperMinOut Floor from the keeper's quote; it can raise the signed `minOut`, never lower it
+     * @custom:throws UnauthorizedKeeper if the caller lacks ENSO_SWAP_KEEPER_ROLE
+     * @custom:throws WrongSwapMode if the stored swap is a signed-route order
+     * @custom:throws UnexpectedSwapId if the stored swap is not `expectedSwapId`
+     * @custom:throws EmptySwapData if `swapData` is empty
+     * @custom:throws WithdrawalDelayNotElapsed if the hold has not matured
+     * @custom:throws InsufficientOutputAmount if the route delivers less than the enforced floor
+     */
+    function executeKeeperSwap(address safe, bytes32 expectedSwapId, bytes calldata swapData, uint256 keeperMinOut) external nonReentrant whenNotPaused onlyEtherFiSafe(safe) {
+        if (!IRoleRegistry(etherFiDataProvider.roleRegistry()).hasRole(ENSO_SWAP_KEEPER_ROLE, msg.sender)) revert UnauthorizedKeeper();
         StoredSwap memory swap = _getEnsoSwapModuleStorage().swaps[safe];
-        if (!swap.freshRoute) revert WrongSwapMode();
+        if (!swap.keeperRouted) revert WrongSwapMode();
         if (swap.swapId != expectedSwapId) revert UnexpectedSwapId();
         if (swapData.length == 0) revert EmptySwapData();
         swap.swapData = swapData;
-        // The legacy dispatch measures output at the safe; enforce the tighter of the two floors there.
-        if (freshMinOut > swap.order.minOut) swap.order.minOut = freshMinOut;
+        if (keeperMinOut > swap.order.minOut) swap.order.minOut = keeperMinOut;
         _execute(safe, swap);
     }
 
+    /// @dev Shared by both execute entry points: checks the order is live and its hold matured, clears it,
+    ///      releases the hold, runs the swap, then checks the safe's gateway health.
     function _execute(address safe, StoredSwap memory swap) internal {
         if (swap.order.srcToken == address(0)) revert NoActiveOrder();
         if (block.timestamp > swap.order.deadline) revert OrderExpired();
@@ -363,6 +403,12 @@ contract EnsoSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySand
     ///      The fee is first sent to the safe because the safe must remain the router's caller.
     function _dispatchSwap(address safe, StoredSwap memory swap) internal {
         address ensoRouter = swap.target;
+        // A keeper-chosen route runs in the executor, which enforces the minimum on its own balance:
+        // the safe-side check below would also count the safe's own tokens arriving mid-route.
+        if (swap.keeperRouted) {
+            swap.swapData = abi.encodeCall(EnsoSwapExecutor.swap, (ensoRouter, swap.order.srcToken, swap.order.srcAmount, swap.order.dstToken, swap.swapData, swap.order.minOut));
+            ensoRouter = keeperSwapExecutor;
+        }
         bool validateOutput = swap.order.dstChainId == block.chainid;
         uint256 balanceBefore;
         if (validateOutput) {

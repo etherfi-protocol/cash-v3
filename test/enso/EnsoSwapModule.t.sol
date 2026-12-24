@@ -8,6 +8,7 @@ import { CREATE3 } from "solady/utils/CREATE3.sol";
 
 import { UUPSProxy } from "../../src/UUPSProxy.sol";
 import { EtherFiDataProvider } from "../../src/data-provider/EtherFiDataProvider.sol";
+import { EnsoSwapExecutor } from "../../src/enso/EnsoSwapExecutor.sol";
 import { EnsoSwapModule } from "../../src/enso/EnsoSwapModule.sol";
 import { ICashModule, Mode, SafeData } from "../../src/interfaces/ICashModule.sol";
 import { IDebtManager } from "../../src/interfaces/IDebtManager.sol";
@@ -15,9 +16,10 @@ import { ILendGateway } from "../../src/interfaces/ILendGateway.sol";
 import { CashVerificationLib } from "../../src/libraries/CashVerificationLib.sol";
 import { MockERC20 } from "../../src/mocks/MockERC20.sol";
 import { ModuleBase } from "../../src/modules/ModuleBase.sol";
+import { RoleRegistry } from "../../src/role-registry/RoleRegistry.sol";
+import { EtherFiSafeErrors } from "../../src/safe/EtherFiSafeErrors.sol";
 import { UpgradeableProxy } from "../../src/utils/UpgradeableProxy.sol";
 import { SafeTestSetup } from "../safe/SafeTestSetup.t.sol";
-import { RoleRegistry } from "../../src/role-registry/RoleRegistry.sol";
 
 /// @dev Mock Enso Router for the forward-calldata path: when called with the encoded
 ///      `swap(token, amount)`, it pulls `amount` of `token` from the caller (the safe),
@@ -42,6 +44,13 @@ contract EnsoRouterStub {
         IERC20(dstToken).transfer(recipient, dstAmount);
         pulled = srcAmount;
         callCount++;
+    }
+
+    /// @dev A route that keeps the input and only triggers `hook`, e.g. a payout that anyone can call.
+    function swapWithHook(address srcToken, uint256 srcAmount, address hookTarget, bytes calldata hookData) external {
+        IERC20(srcToken).transferFrom(msg.sender, address(this), srcAmount);
+        (bool success,) = hookTarget.call(hookData);
+        require(success, "hook failed");
     }
 
     function swapToNative(address srcToken, uint256 srcAmount, address payable recipient, uint256 dstAmount) external {
@@ -83,7 +92,7 @@ contract LegacyEnsoStorage is UpgradeableProxy {
 }
 
 contract EnsoSwapModuleHarness is EnsoSwapModule {
-    constructor(address _etherFiDataProvider, address _tradingSafeFactory) EnsoSwapModule(_etherFiDataProvider, _tradingSafeFactory) { }
+    constructor(address _etherFiDataProvider, address _tradingSafeFactory) EnsoSwapModule(_etherFiDataProvider, _tradingSafeFactory, address(0)) { }
 
     function exposed_validateRecipient(address safe, address recipient) external view {
         _validateRecipient(safe, recipient);
@@ -95,6 +104,7 @@ contract EnsoSwapModuleTest is SafeTestSetup {
 
     EnsoSwapModule internal module;
     EnsoRouterStub internal ensoRouter;
+    EnsoSwapExecutor internal executor;
     address internal keeper = makeAddr("keeper");
     address internal moduleAdmin = makeAddr("moduleAdmin");
     address internal recipient = makeAddr("recipient");
@@ -104,6 +114,7 @@ contract EnsoSwapModuleTest is SafeTestSetup {
     uint256 internal constant SRC_AMOUNT = 1000e6;
     uint256 internal constant MIN_OUT = 990_000_000_000_000;
     uint256 internal constant NATIVE_FEE = 0.001 ether;
+    bytes32 internal constant KEEPER_DIGEST_VECTOR = 0xa1a020e470dde67dbe5367a3572953e7f3106301e8c6dbd72c8e6af7de1d7593;
     address internal constant NATIVE_TOKEN = 0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE;
 
     function setUp() public override {
@@ -111,7 +122,8 @@ contract EnsoSwapModuleTest is SafeTestSetup {
 
         recipient = CREATE3.predictDeterministicAddress(keccak256(abi.encode("TradingSafe", address(safe))), tradingSafeFactory);
         ensoRouter = new EnsoRouterStub();
-        address moduleImpl = address(new EnsoSwapModule(address(dataProvider), tradingSafeFactory));
+        executor = new EnsoSwapExecutor();
+        address moduleImpl = address(new EnsoSwapModule(address(dataProvider), tradingSafeFactory, address(executor)));
         module = EnsoSwapModule(address(new UUPSProxy(moduleImpl, abi.encodeWithSelector(EnsoSwapModule.initialize.selector, address(roleRegistry), address(ensoRouter)))));
 
         address[] memory mods = new address[](1);
@@ -132,14 +144,14 @@ contract EnsoSwapModuleTest is SafeTestSetup {
         deal(address(usdc), address(safe), SRC_AMOUNT);
     }
 
-    // ---- Fresh route ----
+    // ---- Keeper route ----
 
     function _grantKeeper() internal {
         vm.prank(owner);
-        roleRegistry.grantRole(keccak256("ENSO_SWAP_EXECUTOR_ROLE"), keeper);
+        roleRegistry.grantRole(keccak256("ENSO_SWAP_KEEPER_ROLE"), keeper);
     }
 
-    function _freshOrder() internal returns (EnsoSwapModule.Order memory order) {
+    function _keeperOrder() internal returns (EnsoSwapModule.Order memory order) {
         order = _baseOrder();
         order.dstChainId = block.chainid;
         order.recipient = address(safe);
@@ -148,152 +160,262 @@ contract EnsoSwapModuleTest is SafeTestSetup {
         order.dstToken = address(dst);
     }
 
-    function _signFresh(EnsoSwapModule.Order memory order) internal view returns (address[] memory, bytes[] memory) {
-        bytes32 digest = keccak256(abi.encodePacked(keccak256("EnsoSwapModule.requestFreshSwap"), block.chainid, address(module), safe.nonce(), address(safe), abi.encode(order), module.getEnsoRouter())).toEthSignedMessageHash();
-        return _twoSig(digest);
+    function _signKeeper(EnsoSwapModule.Order memory order) internal view returns (address[] memory, bytes[] memory) {
+        return _twoSig(_keeperDigest(block.chainid, address(module), safe.nonce(), address(safe), order, module.getEnsoRouter()));
     }
 
-    function _requestFresh(EnsoSwapModule.Order memory order) internal returns (bytes32 id) {
+    function _keeperDigest(uint256 chainId, address module_, uint256 nonce, address safe_, EnsoSwapModule.Order memory order, address router) internal pure returns (bytes32) {
+        return keccak256(abi.encodePacked(keccak256("EnsoSwapModule.requestKeeperSwap"), chainId, module_, nonce, safe_, abi.encode(order), router)).toEthSignedMessageHash();
+    }
+
+    // The module accepts signatures over `_keeperDigest` (every request test), so this pins the same
+    // encoding to fixed inputs. cash-be asserts this vector in request-swap-digest.spec.ts.
+    function test_requestKeeperSwap_digestFixedVector() public pure {
+        EnsoSwapModule.Order memory order = EnsoSwapModule.Order({ srcToken: 0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85, srcAmount: 1_000_000, dstChainId: 10, dstToken: 0x4200000000000000000000000000000000000006, recipient: 0x1111111111111111111111111111111111111111, minOut: 990_000, deadline: 1_800_000_000 });
+        bytes32 digest = _keeperDigest(10, 0xac6BcA0bB66D4587171CFc77b19E5E68F74De55e, 7, 0x1111111111111111111111111111111111111111, order, 0xF75584eF6673aD213a685a1B58Cc0330B8eA22Cf);
+        assertEq(digest, KEEPER_DIGEST_VECTOR);
+    }
+
+    function _requestKeeper(EnsoSwapModule.Order memory order) internal returns (bytes32 id) {
         _grantKeeper();
-        (address[] memory signers, bytes[] memory signatures) = _signFresh(order);
+        (address[] memory signers, bytes[] memory signatures) = _signKeeper(order);
         id = _expectedSwapId(order, safe.nonce());
-        module.requestFreshSwap(address(safe), order, signers, signatures);
+        module.requestKeeperSwap(address(safe), order, signers, signatures);
     }
 
-    function _freshRoute(EnsoSwapModule.Order memory order, uint256 amountOut) internal view returns (bytes memory) {
-        return abi.encodeCall(EnsoRouterStub.swapTo, (address(usdc), SRC_AMOUNT, order.dstToken, address(safe), amountOut));
+    function _keeperRoute(EnsoSwapModule.Order memory order, uint256 amountOut) internal view returns (bytes memory) {
+        return abi.encodeCall(EnsoRouterStub.swapTo, (address(usdc), SRC_AMOUNT, order.dstToken, address(executor), amountOut));
     }
 
-    function test_freshSwap_storesNoRouteAndOnlyKeeperExecutesAfterDelay() public {
-        EnsoSwapModule.Order memory order = _freshOrder();
-        bytes32 id = _requestFresh(order);
-        bytes memory route = _freshRoute(order, MIN_OUT);
+    /// @dev What the safe reverts with when the executor call, the second call of the batch, fails.
+    function _executorCallFailed() internal pure returns (bytes memory) {
+        return abi.encodeWithSelector(EtherFiSafeErrors.CallFailed.selector, 1);
+    }
+
+    function test_keeperSwap_storesNoRouteAndOnlyKeeperExecutesAfterDelay() public {
+        EnsoSwapModule.Order memory order = _keeperOrder();
+        bytes32 id = _requestKeeper(order);
+        bytes memory route = _keeperRoute(order, MIN_OUT);
 
         EnsoSwapModule.StoredSwap memory stored = module.getSwap(address(safe));
         assertEq(stored.swapId, id);
         assertEq(stored.swapData.length, 0);
-        assertTrue(stored.freshRoute);
+        assertTrue(stored.keeperRouted);
         assertTrue(stored.hasWithdrawalHold);
         assertEq(stored.target, address(ensoRouter));
         assertEq(cashModule.getData(address(safe)).pendingWithdrawalRequest.recipient, address(module));
 
         vm.expectRevert(EnsoSwapModule.WrongSwapMode.selector);
         module.executeSwap(address(safe));
-        vm.expectRevert(EnsoSwapModule.UnauthorizedExecutor.selector);
-        module.executeFreshSwap(address(safe), id, route, MIN_OUT);
+        vm.expectRevert(EnsoSwapModule.UnauthorizedKeeper.selector);
+        module.executeKeeperSwap(address(safe), id, route, MIN_OUT);
 
         vm.startPrank(keeper);
         vm.expectRevert(EnsoSwapModule.WithdrawalDelayNotElapsed.selector);
-        module.executeFreshSwap(address(safe), id, route, MIN_OUT);
+        module.executeKeeperSwap(address(safe), id, route, MIN_OUT);
         _warpPastDelay();
         vm.expectRevert(EnsoSwapModule.UnexpectedSwapId.selector);
-        module.executeFreshSwap(address(safe), bytes32(0), route, MIN_OUT);
+        module.executeKeeperSwap(address(safe), bytes32(0), route, MIN_OUT);
         vm.expectRevert(EnsoSwapModule.EmptySwapData.selector);
-        module.executeFreshSwap(address(safe), id, "", MIN_OUT);
-        module.executeFreshSwap(address(safe), id, route, MIN_OUT);
+        module.executeKeeperSwap(address(safe), id, "", MIN_OUT);
+        module.executeKeeperSwap(address(safe), id, route, MIN_OUT);
         vm.stopPrank();
 
-        assertEq(ensoRouter.lastCaller(), address(safe));
+        assertEq(ensoRouter.lastCaller(), address(executor));
         assertEq(ensoRouter.pulled(), SRC_AMOUNT);
-        assertEq(usdc.allowance(address(safe), address(ensoRouter)), 0);
+        assertEq(usdc.allowance(address(safe), address(executor)), 0);
+        assertEq(usdc.allowance(address(executor), address(ensoRouter)), 0);
         assertEq(IERC20(order.dstToken).balanceOf(address(safe)), MIN_OUT);
+        assertEq(IERC20(order.dstToken).balanceOf(address(executor)), 0);
         assertEq(module.getOrder(address(safe)).srcToken, address(0));
         assertEq(cashModule.getData(address(safe)).pendingWithdrawalRequest.recipient, address(0));
     }
 
-    function test_freshSwap_enforcesBothFloorsAndKeepsTheOrderOnAMiss() public {
-        EnsoSwapModule.Order memory order = _freshOrder();
-        bytes32 id = _requestFresh(order);
+    function test_keeperSwap_enforcesBothFloorsAndKeepsTheOrderOnAMiss() public {
+        EnsoSwapModule.Order memory order = _keeperOrder();
+        bytes32 id = _requestKeeper(order);
         _warpPastDelay();
 
         vm.startPrank(keeper);
         // The keeper's floor is above what the route delivers.
-        vm.expectRevert(EnsoSwapModule.InsufficientOutputAmount.selector);
-        module.executeFreshSwap(address(safe), id, _freshRoute(order, MIN_OUT), MIN_OUT + 1);
+        vm.expectRevert(_executorCallFailed());
+        module.executeKeeperSwap(address(safe), id, _keeperRoute(order, MIN_OUT), MIN_OUT + 1);
         // A keeper floor below the signed minimum does not lower it.
-        vm.expectRevert(EnsoSwapModule.InsufficientOutputAmount.selector);
-        module.executeFreshSwap(address(safe), id, _freshRoute(order, MIN_OUT - 1), 1);
+        vm.expectRevert(_executorCallFailed());
+        module.executeKeeperSwap(address(safe), id, _keeperRoute(order, MIN_OUT - 1), 1);
         vm.stopPrank();
 
         assertEq(module.getSwap(address(safe)).swapId, id);
         assertEq(usdc.balanceOf(address(safe)), SRC_AMOUNT);
 
         vm.prank(keeper);
-        module.executeFreshSwap(address(safe), id, _freshRoute(order, MIN_OUT + 5), MIN_OUT + 5);
+        module.executeKeeperSwap(address(safe), id, _keeperRoute(order, MIN_OUT + 5), MIN_OUT + 5);
         assertEq(IERC20(order.dstToken).balanceOf(address(safe)), MIN_OUT + 5);
     }
 
-    function test_freshSwap_usesTheRouterPinnedAtRequest() public {
-        EnsoSwapModule.Order memory order = _freshOrder();
-        bytes32 id = _requestFresh(order);
+    // The attack the executor exists for: the route keeps the input and has the safe paid by something
+    // anyone can trigger. Those tokens reach the safe, not the executor, so they do not count.
+    function test_keeperSwap_ignoresTokensThatReachTheSafeOutsideTheRoute() public {
+        EnsoSwapModule.Order memory order = _keeperOrder();
+        bytes32 id = _requestKeeper(order);
+        _warpPastDelay();
+
+        bytes memory payout = abi.encodeCall(MockERC20.mint, (address(safe), MIN_OUT * 2));
+        bytes memory route = abi.encodeCall(EnsoRouterStub.swapWithHook, (address(usdc), SRC_AMOUNT, order.dstToken, payout));
+        vm.prank(keeper);
+        vm.expectRevert(_executorCallFailed());
+        module.executeKeeperSwap(address(safe), id, route, MIN_OUT);
+
+        assertEq(module.getSwap(address(safe)).swapId, id);
+        assertEq(usdc.balanceOf(address(safe)), SRC_AMOUNT);
+        assertEq(IERC20(order.dstToken).balanceOf(address(safe)), 0);
+    }
+
+    function test_keeperSwap_routeCannotReenterTheModule() public {
+        EnsoSwapModule.Order memory order = _keeperOrder();
+        bytes32 id = _requestKeeper(order);
+        _warpPastDelay();
+
+        bytes memory reenter = abi.encodeCall(EnsoSwapModule.cancelExpiredSwap, (address(safe)));
+        bytes memory route = abi.encodeCall(EnsoRouterStub.swapWithHook, (address(usdc), SRC_AMOUNT, address(module), reenter));
+        vm.prank(keeper);
+        vm.expectRevert(_executorCallFailed());
+        module.executeKeeperSwap(address(safe), id, route, MIN_OUT);
+        assertEq(module.getSwap(address(safe)).swapId, id);
+    }
+
+    function test_keeperSwap_returnsUnspentInputToTheSafe() public {
+        EnsoSwapModule.Order memory order = _keeperOrder();
+        bytes32 id = _requestKeeper(order);
+        _warpPastDelay();
+
+        bytes memory route = abi.encodeCall(EnsoRouterStub.swapTo, (address(usdc), SRC_AMOUNT / 2, order.dstToken, address(executor), MIN_OUT));
+        vm.prank(keeper);
+        module.executeKeeperSwap(address(safe), id, route, MIN_OUT);
+
+        assertEq(usdc.balanceOf(address(safe)), SRC_AMOUNT / 2);
+        assertEq(usdc.balanceOf(address(executor)), 0);
+        assertEq(usdc.allowance(address(executor), address(ensoRouter)), 0);
+    }
+
+    // A user withdrawal takes the safe's single CashModule slot, which drops the module's hold and its order.
+    function test_keeperSwap_isClearedWhenCashModuleReplacesTheHold() public {
+        EnsoSwapModule.Order memory order = _keeperOrder();
+        bytes32 id = _requestKeeper(order);
+
+        address[] memory tokens = new address[](1);
+        tokens[0] = address(usdc);
+        uint256[] memory amounts = new uint256[](1);
+        amounts[0] = SRC_AMOUNT;
+        address withdrawRecipient = makeAddr("withdrawRecipient");
+        bytes32 digest = keccak256(abi.encodePacked(CashVerificationLib.REQUEST_WITHDRAWAL_METHOD, block.chainid, address(safe), safe.nonce(), abi.encode(tokens, amounts, withdrawRecipient))).toEthSignedMessageHash();
+        (address[] memory wSigners, bytes[] memory wSigs) = _twoSig(digest);
+        cashModule.requestWithdrawal(address(safe), tokens, amounts, withdrawRecipient, wSigners, wSigs);
+
+        assertEq(module.getSwap(address(safe)).swapId, bytes32(0));
+        assertEq(cashModule.getData(address(safe)).pendingWithdrawalRequest.recipient, withdrawRecipient);
+        _warpPastDelay();
+        vm.prank(keeper);
+        vm.expectRevert(EnsoSwapModule.WrongSwapMode.selector);
+        module.executeKeeperSwap(address(safe), id, _keeperRoute(order, MIN_OUT), MIN_OUT);
+    }
+
+    function test_keeperSwap_usesTheRouterPinnedAtRequest() public {
+        EnsoSwapModule.Order memory order = _keeperOrder();
+        bytes32 id = _requestKeeper(order);
         vm.prank(moduleAdmin);
         module.setEnsoRouter(address(0x1234));
         _warpPastDelay();
 
         vm.prank(keeper);
-        module.executeFreshSwap(address(safe), id, _freshRoute(order, MIN_OUT), MIN_OUT);
+        module.executeKeeperSwap(address(safe), id, _keeperRoute(order, MIN_OUT), MIN_OUT);
         assertEq(ensoRouter.pulled(), SRC_AMOUNT);
     }
 
-    function test_freshSwap_expiryReleasesHold() public {
-        EnsoSwapModule.Order memory order = _freshOrder();
-        bytes32 id = _requestFresh(order);
+    function test_keeperSwap_expiryReleasesHold() public {
+        EnsoSwapModule.Order memory order = _keeperOrder();
+        bytes32 id = _requestKeeper(order);
         vm.warp(order.deadline + 1);
         vm.prank(keeper);
         vm.expectRevert(EnsoSwapModule.OrderExpired.selector);
-        module.executeFreshSwap(address(safe), id, _freshRoute(order, MIN_OUT), MIN_OUT);
+        module.executeKeeperSwap(address(safe), id, _keeperRoute(order, MIN_OUT), MIN_OUT);
         module.cancelExpiredSwap(address(safe));
         assertEq(module.getOrder(address(safe)).srcToken, address(0));
         assertEq(cashModule.getData(address(safe)).pendingWithdrawalRequest.recipient, address(0));
     }
 
-    function test_freshSwap_signedCancelReleasesHold() public {
-        _requestFresh(_freshOrder());
+    function test_keeperSwap_signedCancelReleasesHold() public {
+        _requestKeeper(_keeperOrder());
         (address[] memory signers, bytes[] memory sigs) = _signCancel();
         module.cancelSwap(address(safe), signers, sigs);
         assertEq(module.getOrder(address(safe)).srcToken, address(0));
         assertEq(cashModule.getData(address(safe)).pendingWithdrawalRequest.recipient, address(0));
     }
 
-    function test_requestFreshSwap_rejectsLegacySignatureAndIneligibleOrders() public {
-        EnsoSwapModule.Order memory order = _freshOrder();
+    function test_requestKeeperSwap_rejectsASignedRouteSignature() public {
+        EnsoSwapModule.Order memory order = _keeperOrder();
         uint256 nonce = safe.nonce();
         (address[] memory signers, bytes[] memory sigs) = _signRequest(order, _swapData(SRC_AMOUNT));
         vm.expectRevert(EnsoSwapModule.InvalidSignatures.selector);
-        module.requestFreshSwap(address(safe), order, signers, sigs);
-
-        EnsoSwapModule.Order memory bad = _freshOrder();
-        bad.dstChainId = DST_CHAIN;
-        vm.expectRevert(ModuleBase.InvalidInput.selector);
-        module.requestFreshSwap(address(safe), bad, signers, sigs);
-
-        bad = _freshOrder();
-        bad.recipient = recipient;
-        vm.expectRevert(ModuleBase.InvalidInput.selector);
-        module.requestFreshSwap(address(safe), bad, signers, sigs);
-
-        bad = _freshOrder();
-        bad.dstToken = bad.srcToken;
-        vm.expectRevert(ModuleBase.InvalidInput.selector);
-        module.requestFreshSwap(address(safe), bad, signers, sigs);
-
-        bad = _freshOrder();
-        bad.srcToken = address(new MockERC20("Non-collateral", "NC", 18)); // no hold, so nothing to wait for
-        vm.expectRevert(ModuleBase.InvalidInput.selector);
-        module.requestFreshSwap(address(safe), bad, signers, sigs);
-
-        bad = _freshOrder();
-        bad.srcToken = NATIVE_TOKEN;
-        vm.expectRevert(ModuleBase.InvalidInput.selector);
-        module.requestFreshSwap(address(safe), bad, signers, sigs);
+        module.requestKeeperSwap(address(safe), order, signers, sigs);
 
         assertEq(safe.nonce(), nonce);
         assertEq(module.getSwap(address(safe)).swapId, bytes32(0));
     }
 
-    function test_freshSwap_upgradeKeepsAHeldLegacyOrderOnItsSignedRoute() public {
+    /// @dev Each case is a valid, correctly signed keeper order with one field changed, so a request
+    ///      that goes through means the check for that field is gone.
+    function _expectKeeperRequestRejected(EnsoSwapModule.Order memory bad) internal {
+        (address[] memory signers, bytes[] memory sigs) = _signKeeper(bad);
+        vm.expectRevert(ModuleBase.InvalidInput.selector);
+        module.requestKeeperSwap(address(safe), bad, signers, sigs);
+    }
+
+    function test_requestKeeperSwap_rejectsACrossChainOrder() public {
+        EnsoSwapModule.Order memory bad = _keeperOrder();
+        bad.dstChainId = DST_CHAIN;
+        _expectKeeperRequestRejected(bad);
+    }
+
+    function test_requestKeeperSwap_rejectsARecipientOtherThanTheSafe() public {
+        EnsoSwapModule.Order memory bad = _keeperOrder();
+        bad.recipient = recipient;
+        _expectKeeperRequestRejected(bad);
+    }
+
+    function test_requestKeeperSwap_rejectsTheSameTokenOnBothSides() public {
+        EnsoSwapModule.Order memory bad = _keeperOrder();
+        bad.dstToken = bad.srcToken;
+        _expectKeeperRequestRejected(bad);
+    }
+
+    function test_requestKeeperSwap_rejectsAnInputWithNoHold() public {
+        EnsoSwapModule.Order memory bad = _keeperOrder();
+        bad.srcToken = address(new MockERC20("Non-collateral", "NC", 18)); // no hold, so nothing to wait for
+        _expectKeeperRequestRejected(bad);
+    }
+
+    function test_requestKeeperSwap_rejectsANativeInput() public {
+        EnsoSwapModule.Order memory bad = _keeperOrder();
+        bad.srcToken = NATIVE_TOKEN;
+        _expectKeeperRequestRejected(bad);
+    }
+
+    function test_requestKeeperSwap_rejectsADeadlineMoreThanAnHourAway() public {
+        EnsoSwapModule.Order memory bad = _keeperOrder();
+        bad.deadline = block.timestamp + 1 hours + 1;
+        _expectKeeperRequestRejected(bad);
+    }
+
+    function test_requestKeeperSwap_rejectsANativeOutput() public {
+        EnsoSwapModule.Order memory bad = _keeperOrder();
+        bad.dstToken = NATIVE_TOKEN;
+        _expectKeeperRequestRejected(bad);
+    }
+
+    function test_keeperSwap_upgradeKeepsAHeldSignedRouteOrder() public {
         LegacyEnsoStorage legacy = new LegacyEnsoStorage();
-        EnsoSwapModule upgraded = new EnsoSwapModule(address(dataProvider), tradingSafeFactory);
+        EnsoSwapModule upgraded = new EnsoSwapModule(address(dataProvider), tradingSafeFactory, address(executor));
         vm.prank(owner);
         module.upgradeToAndCall(address(legacy), "");
 
@@ -309,12 +431,12 @@ contract EnsoSwapModuleTest is SafeTestSetup {
         EnsoSwapModule.StoredSwap memory stored = module.getSwap(address(safe));
         assertEq(stored.swapId, id);
         assertEq(stored.swapData, route);
-        assertFalse(stored.freshRoute);
+        assertFalse(stored.keeperRouted);
 
         _warpPastDelay();
         vm.prank(keeper);
         vm.expectRevert(EnsoSwapModule.WrongSwapMode.selector);
-        module.executeFreshSwap(address(safe), id, route, MIN_OUT);
+        module.executeKeeperSwap(address(safe), id, route, MIN_OUT);
         _executeAsKeeper();
         assertEq(ensoRouter.pulled(), SRC_AMOUNT);
     }
@@ -343,11 +465,11 @@ contract EnsoSwapModuleTest is SafeTestSetup {
 
     function test_constructor_revertsForZeroTradingSafeFactory() public {
         vm.expectRevert(ModuleBase.InvalidInput.selector);
-        new EnsoSwapModule(address(dataProvider), address(0));
+        new EnsoSwapModule(address(dataProvider), address(0), address(executor));
     }
 
     function test_initialize_revertsOnZeroConfig() public {
-        address impl = address(new EnsoSwapModule(address(dataProvider), tradingSafeFactory));
+        address impl = address(new EnsoSwapModule(address(dataProvider), tradingSafeFactory, address(executor)));
         vm.expectRevert(ModuleBase.InvalidInput.selector);
         new UUPSProxy(impl, abi.encodeWithSelector(EnsoSwapModule.initialize.selector, address(roleRegistry), address(0)));
     }
@@ -1086,7 +1208,7 @@ contract EnsoSwapModuleTest is SafeTestSetup {
         address immediateDataProviderImpl = address(new EtherFiDataProvider());
         EtherFiDataProvider immediateDataProvider = EtherFiDataProvider(address(new UUPSProxy(immediateDataProviderImpl, abi.encodeCall(EtherFiDataProvider.initialize, (params)))));
 
-        address immediateModuleImpl = address(new EnsoSwapModule(address(immediateDataProvider), tradingSafeFactory));
+        address immediateModuleImpl = address(new EnsoSwapModule(address(immediateDataProvider), tradingSafeFactory, address(executor)));
         immediateModule = EnsoSwapModule(address(new UUPSProxy(immediateModuleImpl, abi.encodeCall(EnsoSwapModule.initialize, (address(roleRegistry), address(ensoRouter))))));
 
         address[] memory modules = new address[](1);
