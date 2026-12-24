@@ -25,7 +25,10 @@ import { UpgradeableProxy } from "../utils/UpgradeableProxy.sol";
  *         approve the pinned Enso Router and forward the calldata.
  *         Native-fee routes use `requestSwapWithNativeFee`; the exact signed fee is supplied
  *         by the keeper at execution and forwarded through the safe to the Enso Router.
- * @dev The Enso calldata (`swapData`) is built off-chain by the BE via the Enso Route/Bundle
+ *         Held same-chain swaps can instead use requestFreshSwap. The signed intent binds the
+ *         order and the pinned router but no route. Only a keeper holding
+ *         ENSO_SWAP_EXECUTOR_ROLE may supply the route, at execution.
+ * @dev For legacy routes the Enso calldata (`swapData`) is built off-chain by the BE via the Enso Route/Bundle
  *      API with the `router` routing strategy and stored at request time, then forwarded
  *      verbatim. The signed `order.recipient` is restricted to the user's Cash Safe /
  *      Trading Safe pair, but the opaque route calldata is not decoded. Off-chain monitoring
@@ -81,6 +84,7 @@ contract EnsoSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySand
         address target;
         uint256 nativeFee;
         bool hasWithdrawalHold;
+        bool freshRoute; // False for every order stored before this upgrade.
     }
 
     /// @custom:storage-location erc7201:etherfi.storage.EnsoSwapModule
@@ -94,7 +98,18 @@ contract EnsoSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySand
     // keccak256(abi.encode(uint256(keccak256("etherfi.storage.EnsoSwapModule")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant EnsoSwapModuleStorageLocation = 0x5a12820f7ccffa3b7965b81854504b7b9081737c3d6393e92a0a755ce6314400;
 
+    /// @notice Keepers allowed to supply the route for a fresh order.
+    bytes32 public constant ENSO_SWAP_EXECUTOR_ROLE = keccak256("ENSO_SWAP_EXECUTOR_ROLE");
+
+    /// @notice Reverts when an order is executed through the entry point of the other mode.
+    error WrongSwapMode();
+    /// @notice Reverts when the stored order is not the one the keeper quoted for.
+    error UnexpectedSwapId();
+    /// @notice Reverts when the caller of `executeFreshSwap` lacks ENSO_SWAP_EXECUTOR_ROLE.
+    error UnauthorizedExecutor();
+
     /// @dev Domain-separator-style prefixes for the digest the user signs.
+    bytes32 private constant REQUEST_FRESH_SWAP_SIG = keccak256("EnsoSwapModule.requestFreshSwap");
     bytes32 private constant REQUEST_SWAP_SIG = keccak256("EnsoSwapModule.requestSwap");
     bytes32 private constant REQUEST_SWAP_WITH_NATIVE_FEE_SIG = keccak256("EnsoSwapModule.requestSwapWithNativeFee");
     bytes32 private constant CANCEL_SWAP_SIG = keccak256("EnsoSwapModule.cancelSwap");
@@ -219,17 +234,32 @@ contract EnsoSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySand
     }
 
     function _requestSwap(address safe, Order calldata order, bytes calldata swapData, uint256 nativeFee, bool withNativeFee, address[] calldata signers, bytes[] calldata signatures) internal {
-        _validateRequest(safe, order, swapData);
+        if (swapData.length == 0) revert EmptySwapData();
+        _validateRequest(safe, order);
 
         uint256 nonce = IEtherFiSafe(safe).useNonce();
         _verifyRequestSignature(safe, order, swapData, nativeFee, withNativeFee, nonce, signers, signatures);
         _storeAndDispatch(safe, order, swapData, nativeFee, nonce);
     }
 
-    /// @dev Shared request validation, split out to keep `requestSwap` under the legacy stack limit.
-    function _validateRequest(address safe, Order calldata order, bytes calldata swapData) internal view {
+    /// @notice Authorize a held same-chain swap whose route the keeper supplies at execution.
+    function requestFreshSwap(address safe, Order calldata order, address[] calldata signers, bytes[] calldata signatures) external nonReentrant whenNotPaused onlyEtherFiSafe(safe) {
+        _validateRequest(safe, order);
+        if (order.dstChainId != block.chainid || order.recipient != safe || order.srcToken == order.dstToken || order.srcToken == NATIVE_TOKEN) revert InvalidInput();
+        if (!_requiresSolvencyHold(safe, order.srcToken)) revert InvalidInput();
         EnsoSwapModuleStorage storage $ = _getEnsoSwapModuleStorage();
-        if (swapData.length == 0) revert EmptySwapData();
+        uint256 nonce = IEtherFiSafe(safe).useNonce();
+        bytes32 digest = keccak256(abi.encodePacked(REQUEST_FRESH_SWAP_SIG, block.chainid, address(this), nonce, safe, abi.encode(order), $.ensoRouter)).toEthSignedMessageHash();
+        if (!IEtherFiSafe(safe).checkSignatures(digest, signers, signatures)) revert InvalidSignatures();
+        bytes32 swapId = keccak256(abi.encode(block.chainid, address(this), safe, nonce, order));
+        $.swaps[safe] = StoredSwap({ order: order, swapData: "", swapId: swapId, target: $.ensoRouter, nativeFee: 0, hasWithdrawalHold: true, freshRoute: true });
+        _emitSwapRequested(safe, swapId, order);
+        cashModule.requestWithdrawalByModule(safe, order.srcToken, order.srcAmount);
+    }
+
+    /// @dev Shared request validation, split out to keep `requestSwap` under the legacy stack limit.
+    function _validateRequest(address safe, Order calldata order) internal view {
+        EnsoSwapModuleStorage storage $ = _getEnsoSwapModuleStorage();
         if (order.srcToken == address(0) || order.srcAmount == 0 || order.recipient == address(0) || order.deadline <= block.timestamp) revert InvalidInput();
         if (order.dstChainId == block.chainid && (order.dstToken == address(0) || order.minOut == 0)) {
             revert InvalidInput();
@@ -250,7 +280,7 @@ contract EnsoSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySand
         EnsoSwapModuleStorage storage $ = _getEnsoSwapModuleStorage();
         bytes32 swapId = keccak256(abi.encode(block.chainid, address(this), safe, nonce, order));
         bool hasWithdrawalHold = _requiresSolvencyHold(safe, order.srcToken);
-        $.swaps[safe] = StoredSwap({ order: order, swapData: swapData, swapId: swapId, target: $.ensoRouter, nativeFee: nativeFee, hasWithdrawalHold: hasWithdrawalHold });
+        $.swaps[safe] = StoredSwap({ order: order, swapData: swapData, swapId: swapId, target: $.ensoRouter, nativeFee: nativeFee, hasWithdrawalHold: hasWithdrawalHold, freshRoute: false });
 
         _emitSwapRequested(safe, swapId, order);
         if (nativeFee != 0) emit NativeFeeRequested(safe, swapId, nativeFee);
@@ -278,6 +308,24 @@ contract EnsoSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySand
     function executeSwap(address safe) public payable nonReentrant whenNotPaused onlyEtherFiSafe(safe) {
         EnsoSwapModuleStorage storage $ = _getEnsoSwapModuleStorage();
         StoredSwap memory swap = $.swaps[safe];
+        if (swap.freshRoute) revert WrongSwapMode();
+        _execute(safe, swap);
+    }
+
+    /// @notice Runs a fresh order on a route the keeper quoted now, with the safe as sender and receiver.
+    function executeFreshSwap(address safe, bytes32 expectedSwapId, bytes calldata swapData, uint256 freshMinOut) external nonReentrant whenNotPaused onlyEtherFiSafe(safe) {
+        if (!IRoleRegistry(etherFiDataProvider.roleRegistry()).hasRole(ENSO_SWAP_EXECUTOR_ROLE, msg.sender)) revert UnauthorizedExecutor();
+        StoredSwap memory swap = _getEnsoSwapModuleStorage().swaps[safe];
+        if (!swap.freshRoute) revert WrongSwapMode();
+        if (swap.swapId != expectedSwapId) revert UnexpectedSwapId();
+        if (swapData.length == 0) revert EmptySwapData();
+        swap.swapData = swapData;
+        // The legacy dispatch measures output at the safe; enforce the tighter of the two floors there.
+        if (freshMinOut > swap.order.minOut) swap.order.minOut = freshMinOut;
+        _execute(safe, swap);
+    }
+
+    function _execute(address safe, StoredSwap memory swap) internal {
         if (swap.order.srcToken == address(0)) revert NoActiveOrder();
         if (block.timestamp > swap.order.deadline) revert OrderExpired();
         if (swap.target == address(0)) revert MissingConfig();
@@ -290,7 +338,7 @@ contract EnsoSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySand
             }
         }
 
-        delete $.swaps[safe];
+        delete _getEnsoSwapModuleStorage().swaps[safe];
         uint256 healthFactorBefore;
         if (address(cashModule) != address(0)) {
             if (hasWithdrawalHold) cashModule.cancelWithdrawalByModule(safe);
