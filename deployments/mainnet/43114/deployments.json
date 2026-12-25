@@ -1,6 +1,9 @@
 {
+  "_note": "Avalanche C-Chain (chainId 43114). The canonical factory slot 0xF4e147 holds a reserved EtherFiPlaceholder (initialized against the RoleRegistry below), so the Asset Recovery dest 3CP upgrades it to a TopUpFactory before wiring recovery (same path as Polygon). AssetRecoveryDispatcher is the canonical CREATE3 address and is pre-filled; the deploy script asserts the proxy lands there. Add TopUpV2Impl after DeployTopUpV2Impl runs. Wrapped native = WAVAX 0xB31f66AA3C1e785363F0875A1B74E27b85FD66c7. LZ v2 EID 30106.",
   "addresses": {
     "RoleRegistry": "0x5C1E3D653fcbC54Ae25c2AD9d59548D2082C687B",
-    "EtherFiSafeFactory": "0xF4e147Db314947fC1275a8CbB6Cde48c510cd8CF"
+    "EtherFiSafeFactory": "0xF4e147Db314947fC1275a8CbB6Cde48c510cd8CF",
+    "TopUpSourceFactory": "0xF4e147Db314947fC1275a8CbB6Cde48c510cd8CF",
+    "AssetRecoveryDispatcher": "0x418e0af7c750Ba5cbffC5C2a8398591755926A29"
   }
 }
