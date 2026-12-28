@@ -62,6 +62,9 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
         return impl == OLD_OP_DP_IMPL;
     }
 
+    /// @dev LiquidUSDLiquifierModule implementation live before the repayment fee
+    address constant PRE_FEE_LIQUIFIER_IMPL = 0x4315a0C0a35b78eBcF7317Fc179c037Afbc18ba5;
+
     // Live settlement dispatcher implementations from before the settings timelock upgrade
     address internal constant OLD_SETTLEMENT_REAP_IMPL = 0xe98320e0279aD1D2aFF2A01D89DB4276B8e0d681;
     address internal constant OLD_SETTLEMENT_RAIN_IMPL = 0x759fdBf74f34f66e0d1991e6edF55D1b828a4097;
@@ -355,6 +358,9 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
 
     function test_verifyBytecode_LiquidUSDLiquifierModule() public {
         address liquifierImpl = _getImpl(liquidUsdLiquifierProxy);
+        // The repayment fee is not live yet: the proxy runs the pre-fee impl until its upgrade executes.
+        // This re-enables itself once the proxy points elsewhere.
+        vm.skip(liquifierImpl == PRE_FEE_LIQUIFIER_IMPL);
         address local = address(new LiquidUSDLiquifierOPModule(debtManagerProxy, dataProviderProxy));
         _verify("LiquidUSDLiquifierModule", liquifierImpl, local);
     }
