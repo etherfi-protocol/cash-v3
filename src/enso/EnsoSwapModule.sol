@@ -169,6 +169,8 @@ contract EnsoSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySand
     /// @custom:oz-upgrades-unsafe-allow constructor
     constructor(address _etherFiDataProvider, address _tradingSafeFactory, address _keeperSwapExecutor) ModuleBase(_etherFiDataProvider) ModuleCheckBalance(_etherFiDataProvider) {
         if (_tradingSafeFactory == address(0)) revert InvalidInput();
+        // Without an executor, a chain with holds would accept keeper-routed orders that can never fill.
+        if (_keeperSwapExecutor == address(0) && address(cashModule) != address(0)) revert InvalidInput();
         tradingSafeFactory = _tradingSafeFactory;
         keeperSwapExecutor = _keeperSwapExecutor;
         _disableInitializers();

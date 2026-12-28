@@ -57,7 +57,7 @@ contract EnsoSwapGatewayTest is CashGatewayTestSetup {
 
         destinationRecipient = CREATE3.predictDeterministicAddress(keccak256(abi.encode("TradingSafe", address(safe))), tradingSafeFactory);
         router = new EnsoRouterStub();
-        executor = new EnsoSwapExecutor();
+        executor = new EnsoSwapExecutor(address(dataProvider));
         address impl = address(new EnsoSwapModule(address(dataProvider), tradingSafeFactory, address(executor)));
         swapModule = EnsoSwapModule(address(new UUPSProxy(
             impl,

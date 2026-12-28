@@ -5,6 +5,8 @@ import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import { ReentrancyGuardTransient } from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 
+import { IEtherFiDataProvider } from "../interfaces/IEtherFiDataProvider.sol";
+
 /**
  * @title EnsoSwapExecutor
  * @author ether.fi
@@ -12,16 +14,30 @@ import { ReentrancyGuardTransient } from "@openzeppelin/contracts/utils/Reentran
  * @dev `EnsoSwapModule` has the safe call this for keeper-routed swaps, so the router's caller and the
  *      route's receiver are this contract and not the safe. Output is this contract's own balance
  *      change: nothing else pays it, so a route cannot pass the minimum with tokens the safe already
- *      owned. It keeps no state and holds no funds between calls, so it needs no access control: a
- *      caller can only swap tokens it approved, and gets the result back.
+ *      owned. It holds no funds between calls. Only an EtherFi safe can call it, so nobody else can
+ *      have it approve a spender who then takes tokens while a later swap is running.
  */
 contract EnsoSwapExecutor is ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
 
+    /// @notice Data provider that says which callers are EtherFi safes.
+    IEtherFiDataProvider public immutable etherFiDataProvider;
+
+    /// @notice Reverts when the data provider is zero.
+    error InvalidInput();
+    /// @notice Reverts when the caller is not an EtherFi safe.
+    error OnlyEtherFiSafe();
     /// @notice Reverts when the router call fails, whatever the route's own reason.
     error RouteFailed();
     /// @notice Reverts when the route delivers less than `minOut` to this contract.
     error InsufficientOutputAmount();
+
+    /// @param _etherFiDataProvider Data provider of the chain's EtherFi safes
+    /// @custom:throws InvalidInput if `_etherFiDataProvider` is zero
+    constructor(address _etherFiDataProvider) {
+        if (_etherFiDataProvider == address(0)) revert InvalidInput();
+        etherFiDataProvider = IEtherFiDataProvider(_etherFiDataProvider);
+    }
 
     /**
      * @notice Pulls `srcAmount` from the caller, swaps it through `router`, and returns the result.
@@ -31,10 +47,12 @@ contract EnsoSwapExecutor is ReentrancyGuardTransient {
      * @param dstToken Output token; the route must send it to this contract
      * @param swapData Router calldata
      * @param minOut Minimum `dstToken` the route must deliver to this contract
+     * @custom:throws OnlyEtherFiSafe if the caller is not an EtherFi safe
      * @custom:throws RouteFailed if the router call reverts
      * @custom:throws InsufficientOutputAmount if the route delivers less than `minOut`
      */
     function swap(address router, address srcToken, uint256 srcAmount, address dstToken, bytes calldata swapData, uint256 minOut) external nonReentrant {
+        if (!etherFiDataProvider.isEtherFiSafe(msg.sender)) revert OnlyEtherFiSafe();
         uint256 balanceBefore = IERC20(dstToken).balanceOf(address(this));
         IERC20(srcToken).safeTransferFrom(msg.sender, address(this), srcAmount);
         IERC20(srcToken).forceApprove(router, srcAmount);
