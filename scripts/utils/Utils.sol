@@ -60,7 +60,6 @@ contract Utils is Script {
     string internal ETHER_FI_HOOK_PROXY = "EtherFiHookProxy";
     string internal TOP_UP_DEST_IMPL = "TopUpDestImpl";
     string internal TOP_UP_DEST_PROXY = "TopUpDestProxy";
-    string internal AAVE_MODULE = "AaveV3Module";
     string internal CASH_MODULE_SETTERS_IMPL = "CashModuleSettersImpl";
     string internal CASH_MODULE_CORE_IMPL = "CashModuleCoreImpl";
     string internal CASH_MODULE_PROXY = "CashModuleProxy";

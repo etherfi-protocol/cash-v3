@@ -60,7 +60,7 @@ contract SafeWethAndErc1271Test is SafeTestSetup {
         assertEq(IERC20(weth).balanceOf(address(safe)), 0);
     }
 
-    /// @dev WETH9 unwraps on a 2300-gas stipend, far too little to re-wrap — AaveV3Module's ETH paths would revert.
+    /// @dev WETH9 unwraps on a 2300-gas stipend, far too little to re-wrap, so an unwrap would revert.
     function test_receive_skipsWethSoUnwrapDoesNotRevert() public {
         deal(weth, address(safe), 2 ether);
 
