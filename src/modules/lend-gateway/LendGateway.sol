@@ -4,7 +4,6 @@ pragma solidity ^0.8.28;
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { IERC20Metadata } from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import { EnumerableSetLib } from "solady/utils/EnumerableSetLib.sol";
 
 import { IAaveV4Hub } from "../../interfaces/IAaveV4Hub.sol";
@@ -70,8 +69,6 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
     uint256 internal constant HUNDRED_PERCENT = 100e18;
     /// @notice Converts Aave's BPS collateralFactor to the 100e18 ltv scale (bps * 1e16; 10_000 * 1e16 == 100e18)
     uint256 internal constant BPS_TO_LTV_SCALE = 1e16;
-    /// @notice Aave's RAY scale for deficit accounting
-    uint256 internal constant RAY = 1e27;
     /// @notice Aave's minimum executable health factor
     uint256 internal constant MIN_HEALTH_FACTOR = 1e18;
     /// @notice RoleRegistry timed pauser role, allowed to revoke a driver with no delay
@@ -645,26 +642,7 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
         LendGatewayStorage storage $ = _getLendGatewayStorage();
         if (!$.assets.contains(asset)) return 0;
 
-        uint256 reserveId = $.reserveId[asset];
-        if (!_isBorrowable(reserveId)) return 0;
-
-        IAaveV4Spoke.Reserve memory reserve = spoke.getReserve(reserveId);
-        IAaveV4Hub hub = IAaveV4Hub(reserve.hub);
-        IAaveV4Hub.SpokeConfig memory config = hub.getSpokeConfig(reserve.assetId, address(spoke));
-        if (!config.active || config.halted) return 0;
-
-        uint256 cash = hub.getAssetLiquidity(reserve.assetId);
-        if (config.drawCap == hub.MAX_ALLOWED_SPOKE_CAP()) return cash;
-
-        uint256 capLimit = uint256(config.drawCap) * (10 ** reserve.decimals);
-        uint256 owed = hub.getSpokeTotalOwed(reserve.assetId, address(spoke));
-        if (owed >= capLimit) return 0;
-
-        uint256 remainingCap = capLimit - owed;
-        uint256 deficit = Math.ceilDiv(hub.getSpokeDeficitRay(reserve.assetId, address(spoke)), RAY);
-        if (deficit >= remainingCap) return 0;
-        remainingCap -= deficit;
-        return cash < remainingCap ? cash : remainingCap;
+        return LendCapacityLib.borrowLiquidity(spoke, $.reserveId[asset]);
     }
 
     /**
@@ -680,19 +658,7 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
         LendGatewayStorage storage $ = _getLendGatewayStorage();
         if (!$.assets.contains(asset)) return 0;
 
-        uint256 reserveId = $.reserveId[asset];
-        IAaveV4Spoke.ReserveConfig memory reserveConfig = spoke.getReserveConfig(reserveId);
-        if (reserveConfig.paused || reserveConfig.frozen) return 0;
-
-        IAaveV4Spoke.Reserve memory reserve = spoke.getReserve(reserveId);
-        IAaveV4Hub hub = IAaveV4Hub(reserve.hub);
-        IAaveV4Hub.SpokeConfig memory config = hub.getSpokeConfig(reserve.assetId, address(spoke));
-        if (!config.active || config.halted) return 0;
-        if (config.addCap == hub.MAX_ALLOWED_SPOKE_CAP()) return type(uint256).max;
-
-        uint256 capLimit = uint256(config.addCap) * (10 ** reserve.decimals);
-        uint256 supplied = hub.previewAddByShares(reserve.assetId, spoke.getReserveSuppliedShares(reserveId));
-        return supplied >= capLimit ? 0 : capLimit - supplied;
+        return LendCapacityLib.supplyHeadroom(spoke, $.reserveId[asset]);
     }
 
     /**

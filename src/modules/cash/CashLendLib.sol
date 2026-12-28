@@ -1035,6 +1035,17 @@ library CashLendLib {
         IEtherFiSafe(safe).execTransactionFromModule(to, new uint256[](counter), data);
     }
 
+    /**
+     * @notice The amount of a token reserved by the safe's pending withdrawal request
+     * @param $ The CashModule storage
+     * @param safe Address of the EtherFi Safe
+     * @param token Address of the token to check
+     * @return The reserved amount, or 0 if the request does not hold the token
+     */
+    function pendingWithdrawalAmount(CashModuleStorageContract.CashModuleStorage storage $, address safe, address token) external view returns (uint256) {
+        return _pendingWithdrawalAmount($, safe, token);
+    }
+
     /// @dev The amount of `token` reserved by the safe's pending withdrawal request, or 0 if none holds it.
     function _pendingWithdrawalAmount(CashModuleStorageContract.CashModuleStorage storage $, address safe, address token) internal view returns (uint256) {
         WithdrawalRequest storage req = $.safeCashConfig[safe].pendingWithdrawalRequest;

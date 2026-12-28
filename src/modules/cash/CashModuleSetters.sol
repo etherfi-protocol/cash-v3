@@ -128,7 +128,7 @@ contract CashModuleSetters is CashModuleStorageContract {
      * @custom:throws DuplicateElementFound If any address appears more than once in the addrs array
      */
     function configureWithdrawAssets(address[] calldata assets, bool[] calldata shouldWhitelist) external {
-        roleRegistry().onlyAdmin(msg.sender);
+        _requireAdmin();
 
         CashModuleStorage storage $ = _getCashModuleStorage();
 
@@ -174,7 +174,7 @@ contract CashModuleSetters is CashModuleStorageContract {
      */
 
     function setDelays(uint64 withdrawalDelay, uint64 spendLimitDelay, uint64 modeDelay) external {
-        roleRegistry().onlyAdminTimelock(msg.sender);
+        _requireAdminTimelock();
         CashModuleStorage storage $ = _getCashModuleStorage();
 
         $.withdrawalDelay = withdrawalDelay;
@@ -334,7 +334,7 @@ contract CashModuleSetters is CashModuleStorageContract {
         }
 
         IRoleRegistry registry = roleRegistry();
-        if (adds || !registry.hasRole(registry.ADMIN_ROLE(), msg.sender)) registry.onlyAdminTimelock(msg.sender);
+        if (adds || !registry.hasRole(registry.ADMIN_ROLE(), msg.sender)) _requireAdminTimelock();
 
         EnumerableAddressWhitelistLib.configure($.whitelistedModulesCanRequestWithdraw, modules, shouldWhitelist);
         $.cashEventEmitter.emitModulesCanRequestWithdrawConfigured(modules, shouldWhitelist);
@@ -345,7 +345,7 @@ contract CashModuleSetters is CashModuleStorageContract {
      * @dev Can only be called by the ADMIN_TIMELOCK_ROLE. Unconfigured modules continue to use the global withdrawal delay.
      */
     function configureModuleWithdrawalDelay(address module, uint64 delay, bool enabled) external {
-        roleRegistry().onlyAdminTimelock(msg.sender);
+        _requireAdminTimelock();
         if (module == address(0)) revert InvalidInput();
 
         CashModuleStorage storage $ = _getCashModuleStorage();
