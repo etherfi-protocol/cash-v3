@@ -13,6 +13,7 @@ import { TradingStackBytecode } from "./TradingStackBytecode.sol";
 
 import { AcrossSwapModule } from "../../src/across/AcrossSwapModule.sol";
 import { CashbackDistributor } from "../../src/cashback-distributor/CashbackDistributor.sol";
+import { EnsoSwapExecutor } from "../../src/enso/EnsoSwapExecutor.sol";
 import { EnsoSwapModule } from "../../src/enso/EnsoSwapModule.sol";
 import { AaveV4Lens } from "../../src/lens/AaveV4Lens.sol";
 import { SafeErc1271Lib } from "../../src/libraries/SafeErc1271Lib.sol";
@@ -367,8 +368,10 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
     }
 
     function test_verifyBytecode_EnsoSwapModule() public {
-        address local = address(new EnsoSwapModule(dataProviderProxy, _tradingAddr("TradingSafeFactory")));
+        vm.skip(_getImpl(_cash("EnsoSwapModule")) == PRE_FRESH_ENSO_IMPL); // live until the TRA-114 upgrade; drop after it executes
+        address local = address(new EnsoSwapModule(dataProviderProxy, _tradingAddr("TradingSafeFactory"), _cash("EnsoSwapExecutor")));
         _verify("EnsoSwapModule", _getImpl(_cash("EnsoSwapModule")), local);
+        _verify("EnsoSwapExecutor", _cash("EnsoSwapExecutor"), address(new EnsoSwapExecutor(dataProviderProxy)));
     }
 
     function test_verifyBytecode_LendGateway() public {

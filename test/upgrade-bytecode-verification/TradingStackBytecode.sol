@@ -34,6 +34,9 @@ abstract contract TradingStackBytecode is ContractCodeChecker, Utils {
     ///      which this source no longer builds; each chain names that implementation.
     function _tradingDataProviderPreRegate(address impl) internal view virtual returns (bool);
 
+    /// @dev Enso module implementation live on OP and Ethereum before the TRA-114 fresh-route upgrade.
+    address internal constant PRE_FRESH_ENSO_IMPL = 0x752e45Ec6Ef3594bbFF8bCF9dDA8fCA22623E580;
+
     function test_verifyBytecode_TradingRoleRegistry() public {
         address local = address(new RoleRegistry(_tradingAddr("EtherFiDataProvider")));
         _verify("trading RoleRegistry", _getImpl(_tradingAddr("RoleRegistry")), local);
