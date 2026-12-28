@@ -197,14 +197,14 @@ contract SettlementDispatcherV2RefundTransferAllowlistTest is Test, Constants {
         _setAllowed(address(usdc), true);
 
         vm.prank(timedPauser);
-        dispatcher.pauseUntil(4 hours);
+        dispatcher.pauseUntil();
 
         vm.prank(bridger);
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
         dispatcher.transferFundsToRefundWallet(address(usdc), 100e6);
         _assertUntouched();
 
-        vm.warp(block.timestamp + 4 hours);
+        vm.warp(block.timestamp + 8 hours + 1);
 
         vm.prank(bridger);
         dispatcher.transferFundsToRefundWallet(address(usdc), 100e6);

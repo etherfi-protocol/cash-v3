@@ -254,8 +254,13 @@ contract CashModuleStorageContract is UpgradeableProxy, ModuleBase {
      * @custom:throws OnlyEtherFiWallet if caller does not have the role
      */
     modifier onlyEtherFiWallet() {
-        if (!roleRegistry().hasRole(ETHER_FI_WALLET_ROLE, msg.sender)) revert OnlyEtherFiWallet();
+        _requireEtherFiWallet();
         _;
+    }
+
+    /// @dev A function, so each use of the modifier compiles to a jump and not to another copy of the check
+    function _requireEtherFiWallet() private view {
+        if (!roleRegistry().hasRole(ETHER_FI_WALLET_ROLE, msg.sender)) revert OnlyEtherFiWallet();
     }
 
     /**

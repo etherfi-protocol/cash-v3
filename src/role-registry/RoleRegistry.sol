@@ -35,7 +35,7 @@ contract RoleRegistry is Ownable, UUPSUpgradeable, EnumerableRoles {
 
     /**
      * @notice Role identifier for indefinite pauses and for unpausing
-     * @dev Holders can call pause() and unpause(). unpause() lifts both an indefinite and a timed pause
+     * @dev Holders can call pause(), unpause() and unpauseUntil()
      */
     bytes32 public constant PAUSE_ADMIN = keccak256("PAUSE_ADMIN");
 

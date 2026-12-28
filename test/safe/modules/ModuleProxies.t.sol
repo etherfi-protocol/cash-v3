@@ -2,7 +2,6 @@
 pragma solidity ^0.8.28;
 
 import { Initializable } from "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
-import { PausableUpgradeable } from "@openzeppelin/contracts-upgradeable/utils/PausableUpgradeable.sol";
 
 import { UUPSProxy } from "../../../src/UUPSProxy.sol";
 import { MidasModule } from "../../../src/modules/midas/MidasModule.sol";
@@ -75,17 +74,11 @@ contract ModuleProxiesTest is SafeTestSetup {
         recovery.pause();
 
         vm.prank(pauser);
-        recovery.pauseUntil(4 hours);
+        recovery.pauseUntil();
         assertTrue(recovery.paused());
 
-        vm.warp(block.timestamp + 4 hours);
+        vm.warp(block.timestamp + 8 hours + 1);
         assertFalse(recovery.paused());
-
-        vm.prank(unpauser);
-        recovery.pause();
-        vm.prank(pauser);
-        vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
-        recovery.pauseUntil(4 hours);
     }
 
     function _one(address a) internal pure returns (address[] memory arr) {
