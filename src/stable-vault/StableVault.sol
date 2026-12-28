@@ -67,10 +67,11 @@ contract StableVault is ERC20, UpgradeableProxy {
      * @notice Takes `amount` of the underlying token from the caller and mints what the vault received to the caller
      * @dev Mints the vault's balance change, not `amount`, so a token that takes a fee on transfer can't leave the wrapper
      *      under-backed. `nonReentrant` stops a token with transfer hooks from re-entering between the two balance reads.
+     *      Reverts while paused: `_mint` runs `_beforeTokenTransfer`, which checks the pause.
      * @param amount Amount of the underlying token to send
      * @return received Amount of the wrapper minted
      */
-    function deposit(uint256 amount) external whenNotPaused nonReentrant returns (uint256 received) {
+    function deposit(uint256 amount) external nonReentrant returns (uint256 received) {
         uint256 balanceBefore = underlying.balanceOf(address(this));
         underlying.safeTransferFrom(msg.sender, address(this), amount);
         received = underlying.balanceOf(address(this)) - balanceBefore;
@@ -81,9 +82,10 @@ contract StableVault is ERC20, UpgradeableProxy {
 
     /**
      * @notice Burns `amount` of the caller's wrapper and sends `amount` of the underlying token to the caller
+     * @dev Reverts while paused: `_burn` runs `_beforeTokenTransfer`, which checks the pause.
      * @param amount Amount to unwrap
      */
-    function withdraw(uint256 amount) external whenNotPaused nonReentrant {
+    function withdraw(uint256 amount) external nonReentrant {
         _burn(msg.sender, amount);
         underlying.safeTransfer(msg.sender, amount);
         emit Withdrawal(msg.sender, amount);
