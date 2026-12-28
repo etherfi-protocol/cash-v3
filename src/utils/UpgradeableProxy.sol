@@ -20,14 +20,22 @@ contract UpgradeableProxy is UUPSUpgradeable, PausableUpgradeable, ReentrancyGua
     }
 
     /**
-     * @dev OpenZeppelin's Pausable slot: keccak256(abi.encode(uint256(keccak256("openzeppelin.storage.Pausable")) - 1)) & ~bytes32(uint256(0xff)).
-     *      All pause state lives in this one slot, so one storage read answers paused():
-     *        bits 0-7      indefinite pause flag, where OpenZeppelin keeps it
-     *        bits 8-71     duration that pauseUntil applies
-     *        bits 192-255  timestamp the timed pause runs until
-     *      This contract reads and writes the slot directly and never calls OpenZeppelin's _pause or
-     *      _unpause, which keeps the bytecode of every inheriting contract inside the EIP-170 size limit
+     * @dev Pause state, stored in OpenZeppelin's Pausable slot so that one storage read answers paused().
+     *      `paused` sits where OpenZeppelin keeps its flag, so a contract paused before this layout stays
+     *      paused. The two fields after it use bytes OpenZeppelin leaves empty.
+     *      OpenZeppelin's _pause and _unpause are not used: they check paused(), which is also true during
+     *      a timed pause, and the indefinite and timed pauses are independent here
      */
+    struct PauseStorage {
+        /// @notice True while the contract is paused indefinitely
+        bool paused;
+        /// @notice Duration that pauseUntil applies; zero means MIN_PAUSE_DURATION
+        uint64 pauseUntilDuration;
+        /// @notice Timestamp the timed pause runs until
+        uint64 pausedUntil;
+    }
+
+    // keccak256(abi.encode(uint256(keccak256("openzeppelin.storage.Pausable")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant PausableStorageLocation = 0xcd5ed15c6e187e77e9aee88184c21f4f2182ab5827cb3b7e07fbedcd63f03300;
 
     // keccak256(abi.encode(uint256(keccak256("etherfi.storage.UpgradeableProxy")) - 1)) & ~bytes32(uint256(0xff))
@@ -49,10 +57,10 @@ contract UpgradeableProxy is UUPSUpgradeable, PausableUpgradeable, ReentrancyGua
     error InvalidPauseUntilDuration();
 
     /// @notice Shortest duration that setPauseUntilDuration accepts, and the duration pauseUntil applies when none is set
-    uint256 internal constant MIN_PAUSE_DURATION = 8 hours;
+    uint256 public constant MIN_PAUSE_DURATION = 8 hours;
 
     /// @notice Longest duration that setPauseUntilDuration accepts
-    uint256 internal constant MAX_PAUSE_DURATION = 30 days;
+    uint256 public constant MAX_PAUSE_DURATION = 30 days;
 
     /// @notice Emitted when the duration that pauseUntil applies is set
     event PauseUntilDurationSet(uint256 pauseUntilDuration);
@@ -109,7 +117,7 @@ contract UpgradeableProxy is UUPSUpgradeable, PausableUpgradeable, ReentrancyGua
      * @param newImplementation Address of the new implementation contract
      */
     function _authorizeUpgrade(address newImplementation) internal view override {
-        _checkRegistry(IRoleRegistry.onlyUpgrader.selector);
+        roleRegistry().onlyUpgrader(msg.sender);
 
         // Silence compiler warning on unused variables.
         newImplementation = newImplementation;
@@ -120,8 +128,8 @@ contract UpgradeableProxy is UUPSUpgradeable, PausableUpgradeable, ReentrancyGua
      * @dev A timed pause lifts by itself once its timestamp has passed, with no transaction
      */
     function paused() public view virtual override returns (bool) {
-        uint256 state = _pauseState();
-        return uint8(state) != 0 || state >> 192 >= block.timestamp;
+        PauseStorage storage $ = _getPauseStorage();
+        return $.paused || $.pausedUntil >= block.timestamp;
     }
 
     /**
@@ -129,7 +137,7 @@ contract UpgradeableProxy is UUPSUpgradeable, PausableUpgradeable, ReentrancyGua
      * @return Zero if no timed pause was set or it was lifted with unpauseUntil
      */
     function pausedUntil() external view returns (uint256) {
-        return _pauseState() >> 192;
+        return _getPauseStorage().pausedUntil;
     }
 
     /**
@@ -137,7 +145,7 @@ contract UpgradeableProxy is UUPSUpgradeable, PausableUpgradeable, ReentrancyGua
      * @return Zero if never set, in which case pauseUntil applies MIN_PAUSE_DURATION
      */
     function pauseUntilDuration() external view returns (uint256) {
-        return uint64(_pauseState() >> 8);
+        return _getPauseStorage().pauseUntilDuration;
     }
 
     /**
@@ -147,18 +155,16 @@ contract UpgradeableProxy is UUPSUpgradeable, PausableUpgradeable, ReentrancyGua
      * @custom:throws ContractPausedUntil If a timed pause is already in force
      */
     function pauseUntil() external {
-        _checkRegistry(IRoleRegistry.onlyTimedPauser.selector);
+        roleRegistry().onlyTimedPauser(msg.sender);
 
-        uint256 state = _pauseState();
-        uint256 until = state >> 192;
+        PauseStorage storage $ = _getPauseStorage();
+        uint256 until = $.pausedUntil;
         if (until >= block.timestamp) revert ContractPausedUntil(until);
 
-        uint256 duration = uint64(state >> 8);
+        uint256 duration = $.pauseUntilDuration;
         if (duration == 0) duration = MIN_PAUSE_DURATION;
-        unchecked {
-            until = block.timestamp + duration;
-        }
-        _setPauseState((state << 64 >> 64) | (until << 192));
+        until = block.timestamp + duration;
+        $.pausedUntil = uint64(until);
 
         emit PausedUntil(until);
     }
@@ -169,11 +175,11 @@ contract UpgradeableProxy is UUPSUpgradeable, PausableUpgradeable, ReentrancyGua
      * @custom:throws ContractNotPausedUntil If no timed pause is in force
      */
     function unpauseUntil() external {
-        _checkRegistry(IRoleRegistry.onlyPauseAdmin.selector);
+        _requirePauseAdmin();
 
-        uint256 state = _pauseState();
-        if (state >> 192 < block.timestamp) revert ContractNotPausedUntil();
-        _setPauseState(state << 64 >> 64);
+        PauseStorage storage $ = _getPauseStorage();
+        if ($.pausedUntil < block.timestamp) revert ContractNotPausedUntil();
+        $.pausedUntil = 0;
 
         emit UnpausedUntil();
     }
@@ -187,7 +193,7 @@ contract UpgradeableProxy is UUPSUpgradeable, PausableUpgradeable, ReentrancyGua
     function setPauseUntilDuration(uint256 duration) external {
         _requireAdminTimelock();
         if (duration < MIN_PAUSE_DURATION || duration > MAX_PAUSE_DURATION) revert InvalidPauseUntilDuration();
-        _setPauseState((_pauseState() & ~(uint256(type(uint64).max) << 8)) | (duration << 8));
+        _getPauseStorage().pauseUntilDuration = uint64(duration);
 
         emit PauseUntilDurationSet(duration);
     }
@@ -198,11 +204,11 @@ contract UpgradeableProxy is UUPSUpgradeable, PausableUpgradeable, ReentrancyGua
      * @custom:throws EnforcedPause If the contract is already paused indefinitely
      */
     function pause() external {
-        _checkRegistry(IRoleRegistry.onlyPauseAdmin.selector);
+        _requirePauseAdmin();
 
-        uint256 state = _pauseState();
-        if (uint8(state) != 0) revert EnforcedPause();
-        _setPauseState(state | 1);
+        PauseStorage storage $ = _getPauseStorage();
+        if ($.paused) revert EnforcedPause();
+        $.paused = true;
 
         emit Paused(msg.sender);
     }
@@ -213,24 +219,22 @@ contract UpgradeableProxy is UUPSUpgradeable, PausableUpgradeable, ReentrancyGua
      * @custom:throws ExpectedPause If the contract is not paused indefinitely
      */
     function unpause() external {
-        _checkRegistry(IRoleRegistry.onlyPauseAdmin.selector);
+        _requirePauseAdmin();
 
-        uint256 state = _pauseState();
-        if (uint8(state) == 0) revert ExpectedPause();
-        _setPauseState(state >> 8 << 8);
+        PauseStorage storage $ = _getPauseStorage();
+        if (!$.paused) revert ExpectedPause();
+        $.paused = false;
 
         emit Unpaused(msg.sender);
     }
 
-    function _pauseState() private view returns (uint256 state) {
-        assembly ("memory-safe") {
-            state := sload(PausableStorageLocation)
-        }
-    }
-
-    function _setPauseState(uint256 state) private {
-        assembly ("memory-safe") {
-            sstore(PausableStorageLocation, state)
+    /**
+     * @dev Returns the pause storage struct from OpenZeppelin's Pausable slot
+     * @return $ Reference to the PauseStorage struct
+     */
+    function _getPauseStorage() private pure returns (PauseStorage storage $) {
+        assembly {
+            $.slot := PausableStorageLocation
         }
     }
 
@@ -271,59 +275,22 @@ contract UpgradeableProxy is UUPSUpgradeable, PausableUpgradeable, ReentrancyGua
     // the registry call. Inheriting contracts sit close to the EIP-170 size limit
 
     function _requireRole(bytes32 role) internal view {
-        address registry = address(roleRegistry());
-        assembly ("memory-safe") {
-            let ptr := mload(0x40)
-            mstore(ptr, 0x91d1485400000000000000000000000000000000000000000000000000000000) // hasRole(bytes32,address)
-            mstore(add(ptr, 0x04), role)
-            mstore(add(ptr, 0x24), caller())
-            mstore(0x00, 0)
-            if iszero(staticcall(gas(), registry, ptr, 0x44, 0x00, 0x20)) {
-                returndatacopy(ptr, 0x00, returndatasize())
-                revert(ptr, returndatasize())
-            }
-            if iszero(mload(0x00)) {
-                mstore(0x00, 0x82b42900) // Unauthorized()
-                revert(0x1c, 0x04)
-            }
-        }
+        if (!roleRegistry().hasRole(role, msg.sender)) revert Unauthorized();
     }
 
     function _requireRoleRegistryOwner() internal view {
-        address registry = address(roleRegistry());
-        assembly ("memory-safe") {
-            mstore(0x00, 0x8da5cb5b) // owner()
-            let ok := staticcall(gas(), registry, 0x1c, 0x04, 0x00, 0x20)
-            if iszero(and(ok, eq(mload(0x00), caller()))) {
-                mstore(0x00, 0xab1899a7) // OnlyRoleRegistryOwner()
-                revert(0x1c, 0x04)
-            }
-        }
+        if (roleRegistry().owner() != msg.sender) revert OnlyRoleRegistryOwner();
     }
 
     function _requireAdmin() internal view {
-        _checkRegistry(IRoleRegistry.onlyAdmin.selector);
+        roleRegistry().onlyAdmin(msg.sender);
     }
 
     function _requireAdminTimelock() internal view {
-        _checkRegistry(IRoleRegistry.onlyAdminTimelock.selector);
+        roleRegistry().onlyAdminTimelock(msg.sender);
     }
 
-    /**
-     * @dev Calls one of the role registry's only* checks for msg.sender and bubbles up its revert.
-     *      Reverts when the registry has no code, so an uninitialized contract fails closed
-     * @param check Selector of the registry's check
-     */
-    function _checkRegistry(bytes4 check) private view {
-        address registry = address(roleRegistry());
-        assembly ("memory-safe") {
-            mstore(0x00, check)
-            mstore(0x04, caller())
-            if iszero(mul(extcodesize(registry), staticcall(gas(), registry, 0x00, 0x24, 0x00, 0x00))) {
-                let ptr := mload(0x40)
-                returndatacopy(ptr, 0x00, returndatasize())
-                revert(ptr, returndatasize())
-            }
-        }
+    function _requirePauseAdmin() private view {
+        roleRegistry().onlyPauseAdmin(msg.sender);
     }
 }
