@@ -14,9 +14,9 @@ import { IEtherFiDataProvider } from "../interfaces/IEtherFiDataProvider.sol";
  * @dev `EnsoSwapModule` has the safe call this for keeper-routed swaps, so the router's caller and the
  *      route's receiver are this contract and not the safe. Output is this contract's own balance
  *      change: nothing else pays it, so a route cannot pass the minimum with tokens the safe already
- *      owned. It holds no member funds between calls, and tokens sent here by mistake stay put. Only an
- *      EtherFi safe can call it, so nobody else can have it approve a spender who then takes tokens
- *      while a later swap is running.
+ *      owned. It holds no member funds between calls, and tokens sent here by mistake stay put until
+ *      the admin timelock recovers them. Only an EtherFi safe can call `swap`, so nobody else can have
+ *      it approve a spender who then takes tokens while a later swap is running.
  */
 contract EnsoSwapExecutor is ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
@@ -24,7 +24,10 @@ contract EnsoSwapExecutor is ReentrancyGuardTransient {
     /// @notice Data provider that says which callers are EtherFi safes.
     IEtherFiDataProvider public immutable etherFiDataProvider;
 
-    /// @notice Reverts when the data provider is zero.
+    /// @notice Emitted when the admin timelock recovers tokens sent here by mistake.
+    event TokensRecovered(address indexed token, address indexed to, uint256 amount);
+
+    /// @notice Reverts on a zero address or a zero recovery amount.
     error InvalidInput();
     /// @notice Reverts when the caller is not an EtherFi safe.
     error OnlyEtherFiSafe();
@@ -68,5 +71,21 @@ contract EnsoSwapExecutor is ReentrancyGuardTransient {
         // Only this swap's leftover: tokens sent here by mistake belong to someone else.
         uint256 unspent = IERC20(srcToken).balanceOf(address(this)) - srcBefore;
         if (unspent != 0) IERC20(srcToken).safeTransfer(msg.sender, unspent);
+    }
+
+    /**
+     * @notice Sends tokens that reached this contract by mistake to `to`.
+     * @dev Cannot run during a swap, the only time this contract holds a member's funds.
+     * @param token Token to recover
+     * @param to Recipient
+     * @param amount Amount to send
+     * @custom:throws OnlyAdminTimelock if the caller lacks `ADMIN_TIMELOCK_ROLE`
+     * @custom:throws InvalidInput if `to` or `amount` is zero
+     */
+    function recoverTokens(address token, address to, uint256 amount) external nonReentrant {
+        etherFiDataProvider.roleRegistry().onlyAdminTimelock(msg.sender);
+        if (to == address(0) || amount == 0) revert InvalidInput();
+        IERC20(token).safeTransfer(to, amount);
+        emit TokensRecovered(token, to, amount);
     }
 }

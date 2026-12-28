@@ -359,17 +359,61 @@ contract EnsoSwapModuleTest is SafeTestSetup {
         assertEq(IERC20(order.dstToken).balanceOf(address(executor)), 9);
     }
 
-    // The executor has no recovery function. A safe can still move stray tokens out, so a later module can do it.
-    function test_executor_strayTokensCanBeRecoveredThroughASafe() public {
+    function test_recoverTokens_sendsStrayTokensToTheRecipient() public {
         deal(address(usdc), address(executor), 7);
-        MockERC20 other = new MockERC20("Other", "OTH", 18);
-        address treasury = makeAddr("treasury");
+        address receiver = makeAddr("receiver");
 
-        vm.prank(address(safe));
-        executor.swap(address(usdc), address(other), 0, address(other), abi.encodeCall(IERC20.transfer, (treasury, 7)), 0);
+        vm.expectEmit(true, true, true, true, address(executor));
+        emit EnsoSwapExecutor.TokensRecovered(address(usdc), receiver, 5);
+        vm.prank(owner);
+        executor.recoverTokens(address(usdc), receiver, 5);
 
-        assertEq(usdc.balanceOf(treasury), 7);
-        assertEq(usdc.balanceOf(address(executor)), 0);
+        assertEq(usdc.balanceOf(receiver), 5);
+        assertEq(usdc.balanceOf(address(executor)), 2);
+    }
+
+    function test_recoverTokens_onlyAdminTimelock() public {
+        deal(address(usdc), address(executor), 7);
+        address[3] memory callers = [address(safe), keeper, makeAddr("admin")];
+        bytes32 adminRole = roleRegistry.ADMIN_ROLE();
+        vm.prank(owner);
+        roleRegistry.grantRole(adminRole, callers[2]);
+
+        for (uint256 i = 0; i < callers.length; i++) {
+            vm.prank(callers[i]);
+            vm.expectRevert(RoleRegistry.OnlyAdminTimelock.selector);
+            executor.recoverTokens(address(usdc), callers[i], 7);
+        }
+        assertEq(usdc.balanceOf(address(executor)), 7);
+    }
+
+    function test_recoverTokens_rejectsZeroRecipientOrAmount() public {
+        deal(address(usdc), address(executor), 7);
+        vm.startPrank(owner);
+        vm.expectRevert(EnsoSwapExecutor.InvalidInput.selector);
+        executor.recoverTokens(address(usdc), address(0), 7);
+        vm.expectRevert(EnsoSwapExecutor.InvalidInput.selector);
+        executor.recoverTokens(address(usdc), owner, 0);
+        vm.stopPrank();
+    }
+
+    // The router holds the role here, so only the reentrancy guard keeps it from taking the member's funds.
+    function test_recoverTokens_cannotRunDuringASwap() public {
+        bytes32 role = roleRegistry.ADMIN_TIMELOCK_ROLE();
+        vm.prank(owner);
+        roleRegistry.grantRole(role, address(ensoRouter));
+        EnsoSwapModule.Order memory order = _keeperOrder();
+        bytes32 id = _requestKeeper(order);
+        _warpPastDelay();
+
+        bytes memory recover = abi.encodeCall(EnsoSwapExecutor.recoverTokens, (address(usdc), address(ensoRouter), 1));
+        bytes memory route = abi.encodeCall(EnsoRouterStub.swapToWithHook, (address(usdc), SRC_AMOUNT - 1, order.dstToken, address(executor), MIN_OUT, address(executor), recover));
+        vm.prank(keeper);
+        module.executeKeeperSwap(address(safe), id, route, MIN_OUT);
+
+        assertFalse(ensoRouter.hookSucceeded());
+        assertEq(ensoRouter.hookResult(), abi.encodeWithSelector(ReentrancyGuardTransient.ReentrancyGuardReentrantCall.selector));
+        assertEq(usdc.balanceOf(address(safe)), 1);
     }
 
     // A user withdrawal takes the safe's single CashModule slot, which drops the module's hold and its order.
