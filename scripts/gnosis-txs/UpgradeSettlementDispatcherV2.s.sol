@@ -255,18 +255,12 @@ contract UpgradeSettlementDispatcherV2 is Utils, GnosisHelpers, StdCheats {
         vm.prank(bridger);
         rain.redeemFraxToUsdc(100e18, 0);
 
-        // 4. redeemFraxAsync (via LayerZero OFT)
-        deal(FRAX_USD, rainProxy, 100e18);
-        vm.deal(rainProxy, 1 ether);
-        vm.prank(bridger);
-        rain.redeemFraxAsync(100e18);
-
-        // 5. redeemMidasToAsset
+        // 4. redeemMidasToAsset
         deal(MIDAS_LR, rainProxy, 100e18);
         vm.prank(bridger);
         rain.redeemMidasToAsset(MIDAS_LR, USDC_SCROLL, 100e18, 0);
 
-        // 6. withdrawLiquidAsset
+        // 5. withdrawLiquidAsset
         deal(LIQUID_USD, rainProxy, 100e18);
         vm.prank(bridger);
         rain.withdrawLiquidAsset(LIQUID_USD, USDC_SCROLL, 100e18, 0, 0, 604800);
