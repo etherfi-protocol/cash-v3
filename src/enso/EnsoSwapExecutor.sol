@@ -14,8 +14,9 @@ import { IEtherFiDataProvider } from "../interfaces/IEtherFiDataProvider.sol";
  * @dev `EnsoSwapModule` has the safe call this for keeper-routed swaps, so the router's caller and the
  *      route's receiver are this contract and not the safe. Output is this contract's own balance
  *      change: nothing else pays it, so a route cannot pass the minimum with tokens the safe already
- *      owned. It holds no funds between calls. Only an EtherFi safe can call it, so nobody else can
- *      have it approve a spender who then takes tokens while a later swap is running.
+ *      owned. It holds no member funds between calls, and tokens sent here by mistake stay put. Only an
+ *      EtherFi safe can call it, so nobody else can have it approve a spender who then takes tokens
+ *      while a later swap is running.
  */
 contract EnsoSwapExecutor is ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
@@ -53,6 +54,7 @@ contract EnsoSwapExecutor is ReentrancyGuardTransient {
      */
     function swap(address router, address srcToken, uint256 srcAmount, address dstToken, bytes calldata swapData, uint256 minOut) external nonReentrant {
         if (!etherFiDataProvider.isEtherFiSafe(msg.sender)) revert OnlyEtherFiSafe();
+        uint256 srcBefore = IERC20(srcToken).balanceOf(address(this));
         uint256 balanceBefore = IERC20(dstToken).balanceOf(address(this));
         IERC20(srcToken).safeTransferFrom(msg.sender, address(this), srcAmount);
         IERC20(srcToken).forceApprove(router, srcAmount);
@@ -63,7 +65,8 @@ contract EnsoSwapExecutor is ReentrancyGuardTransient {
         uint256 amountOut = IERC20(dstToken).balanceOf(address(this)) - balanceBefore;
         if (amountOut < minOut) revert InsufficientOutputAmount();
         IERC20(dstToken).safeTransfer(msg.sender, amountOut);
-        uint256 unspent = IERC20(srcToken).balanceOf(address(this));
+        // Only this swap's leftover: tokens sent here by mistake belong to someone else.
+        uint256 unspent = IERC20(srcToken).balanceOf(address(this)) - srcBefore;
         if (unspent != 0) IERC20(srcToken).safeTransfer(msg.sender, unspent);
     }
 }

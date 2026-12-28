@@ -342,6 +342,36 @@ contract EnsoSwapModuleTest is SafeTestSetup {
         assertEq(usdc.allowance(address(executor), address(ensoRouter)), 0);
     }
 
+    function test_keeperSwap_leavesTokensSentToTheExecutorByMistake() public {
+        EnsoSwapModule.Order memory order = _keeperOrder();
+        bytes32 id = _requestKeeper(order);
+        _warpPastDelay();
+        deal(address(usdc), address(executor), 7);
+        MockERC20(order.dstToken).mint(address(executor), 9);
+
+        bytes memory route = abi.encodeCall(EnsoRouterStub.swapTo, (address(usdc), SRC_AMOUNT / 2, order.dstToken, address(executor), MIN_OUT));
+        vm.prank(keeper);
+        module.executeKeeperSwap(address(safe), id, route, MIN_OUT);
+
+        assertEq(usdc.balanceOf(address(safe)), SRC_AMOUNT / 2);
+        assertEq(IERC20(order.dstToken).balanceOf(address(safe)), MIN_OUT);
+        assertEq(usdc.balanceOf(address(executor)), 7);
+        assertEq(IERC20(order.dstToken).balanceOf(address(executor)), 9);
+    }
+
+    // The executor has no recovery function. A safe can still move stray tokens out, so a later module can do it.
+    function test_executor_strayTokensCanBeRecoveredThroughASafe() public {
+        deal(address(usdc), address(executor), 7);
+        MockERC20 other = new MockERC20("Other", "OTH", 18);
+        address treasury = makeAddr("treasury");
+
+        vm.prank(address(safe));
+        executor.swap(address(usdc), address(other), 0, address(other), abi.encodeCall(IERC20.transfer, (treasury, 7)), 0);
+
+        assertEq(usdc.balanceOf(treasury), 7);
+        assertEq(usdc.balanceOf(address(executor)), 0);
+    }
+
     // A user withdrawal takes the safe's single CashModule slot, which drops the module's hold and its order.
     function test_keeperSwap_isClearedWhenCashModuleReplacesTheHold() public {
         EnsoSwapModule.Order memory order = _keeperOrder();
