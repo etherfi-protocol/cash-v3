@@ -15,6 +15,8 @@ import { LendGateway } from "../../src/modules/lend-gateway/LendGateway.sol";
 import { MidasModule } from "../../src/modules/midas/MidasModule.sol";
 import { OpenOceanSwapModule } from "../../src/modules/openocean-swap/OpenOceanSwapModule.sol";
 import { RoleRegistry } from "../../src/role-registry/RoleRegistry.sol";
+import { UUPSProxy } from "../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../src/interfaces/IEtherFiDataProvider.sol";
 
 /**
  * @notice Helpers for the seven Optimism dev modules that move assets out of a Safe and therefore
@@ -127,13 +129,13 @@ library CashLendDevModules {
         (deposits[2], redemptions[2]) = MidasModule(old.midas).vaults(LIQUID_RWA);
 
         NewModules memory next;
-        next.openOcean = address(new OpenOceanSwapModule(OpenOceanSwapModule(old.openOcean).swapRouter(), dataProvider));
-        next.liquid = address(new EtherFiLiquidModule(baseAssets, baseTellers, dataProvider, EtherFiLiquidModule(old.liquid).weth()));
-        next.liquidReferrer = address(new EtherFiLiquidModuleWithReferrer(referrerAssets, referrerTellers, dataProvider, EtherFiLiquidModule(old.liquidReferrer).weth()));
-        next.frax = address(new FraxModule(dataProvider, FraxModule(old.frax).fraxusd(), FraxModule(old.frax).custodian(), FraxModule(old.frax).remoteHop()));
-        next.stake = address(new EtherFiStakeModule(dataProvider, address(EtherFiStakeModule(old.stake).syncPool()), EtherFiStakeModule(old.stake).weth(), EtherFiStakeModule(old.stake).weETH()));
-        next.midas = address(new MidasModule(dataProvider, midasTokens, deposits, redemptions));
-        next.beHype = address(new BeHYPEStakeModule(dataProvider, address(BeHYPEStakeModule(old.beHype).staker()), BeHYPEStakeModule(old.beHype).whype(), BeHYPEStakeModule(old.beHype).beHYPE(), BeHYPEStakeModule(old.beHype).getRefundGasLimit()));
+        next.openOcean = address(OpenOceanSwapModule(address(new UUPSProxy(address(new OpenOceanSwapModule(OpenOceanSwapModule(old.openOcean).swapRouter(), dataProvider)), abi.encodeCall(OpenOceanSwapModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry())))))));
+        next.liquid = address(EtherFiLiquidModule(address(new UUPSProxy(address(new EtherFiLiquidModule(dataProvider, EtherFiLiquidModule(old.liquid).weth())), abi.encodeCall(EtherFiLiquidModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry()), baseAssets, baseTellers))))));
+        next.liquidReferrer = address(EtherFiLiquidModuleWithReferrer(address(new UUPSProxy(address(new EtherFiLiquidModuleWithReferrer(dataProvider, EtherFiLiquidModule(old.liquidReferrer).weth())), abi.encodeCall(EtherFiLiquidModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry()), referrerAssets, referrerTellers))))));
+        next.frax = address(FraxModule(address(new UUPSProxy(address(new FraxModule(dataProvider, FraxModule(old.frax).fraxusd(), FraxModule(old.frax).custodian(), FraxModule(old.frax).remoteHop())), abi.encodeCall(FraxModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry())))))));
+        next.stake = address(EtherFiStakeModule(address(new UUPSProxy(address(new EtherFiStakeModule(dataProvider, address(EtherFiStakeModule(old.stake).syncPool()), EtherFiStakeModule(old.stake).weth(), EtherFiStakeModule(old.stake).weETH())), abi.encodeCall(EtherFiStakeModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry())))))));
+        next.midas = address(MidasModule(address(new UUPSProxy(address(new MidasModule(dataProvider)), abi.encodeCall(MidasModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry()), midasTokens, deposits, redemptions))))));
+        next.beHype = address(BeHYPEStakeModule(address(new UUPSProxy(address(new BeHYPEStakeModule(dataProvider, address(BeHYPEStakeModule(old.beHype).staker()), BeHYPEStakeModule(old.beHype).whype(), BeHYPEStakeModule(old.beHype).beHYPE())), abi.encodeCall(BeHYPEStakeModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry()), BeHYPEStakeModule(old.beHype).getRefundGasLimit()))))));
         next.liquifierImplementation = address(new LiquidUSDLiquifierOPModule(debtManager, dataProvider));
         return next;
     }

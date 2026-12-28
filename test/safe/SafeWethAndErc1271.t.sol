@@ -189,7 +189,7 @@ contract SafeWethAndErc1271Test is SafeTestSetup {
     /// @dev A pause turns wrapping off, it does not reject the transfer. Reverting here would brick
     ///      incoming ETH on every safe at once; passing through restores the exact pre-upgrade behaviour.
     function test_receive_passesThroughWhenPaused() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         dataProvider.pause();
 
         (bool ok,) = address(safe).call{ value: 1 ether }("");
@@ -203,7 +203,7 @@ contract SafeWethAndErc1271Test is SafeTestSetup {
     function test_wrapEth_revertsWhenPaused() public {
         deal(address(safe), 1 ether);
 
-        vm.prank(pauser);
+        vm.prank(unpauser);
         dataProvider.pause();
 
         vm.expectRevert(EtherFiSafeErrors.EthWrapPaused.selector);
@@ -211,7 +211,7 @@ contract SafeWethAndErc1271Test is SafeTestSetup {
     }
 
     function test_wrapEth_sweepsWhatThePauseLetByAfterUnpause() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         dataProvider.pause();
 
         (bool ok,) = address(safe).call{ value: 1 ether }("");

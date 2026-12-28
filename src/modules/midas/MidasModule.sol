@@ -2,13 +2,13 @@
 pragma solidity ^0.8.28;
 
 import { ERC20 } from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
-import { ReentrancyGuardTransient } from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import { SafeCast } from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 
 import { IEtherFiSafe } from "../../interfaces/IEtherFiSafe.sol";
 import { IMidasVault } from "../../interfaces/IMidasVault.sol";
 import { ModuleBase } from "../ModuleBase.sol";
+import { UpgradeableProxy } from "../../utils/UpgradeableProxy.sol";
 import { ModuleCheckBalance } from "../ModuleCheckBalance.sol";
 import { ModuleLendGatewaySandwich } from "../ModuleLendGatewaySandwich.sol";
 
@@ -22,7 +22,7 @@ import { ModuleLendGatewaySandwich } from "../ModuleLendGatewaySandwich.sol";
  *      any shortfall of the Midas token back from Aave, but has no re-supply bookend because the asset output
  *      arrives asynchronously through the redemption vault, not in this call.
  */
-contract MidasModule is ModuleBase, ModuleCheckBalance, ReentrancyGuardTransient, ModuleLendGatewaySandwich {
+contract MidasModule is ModuleBase, ModuleCheckBalance, UpgradeableProxy, ModuleLendGatewaySandwich {
     using MessageHashUtils for bytes32;
     using SafeCast for uint256;
 
@@ -63,8 +63,6 @@ contract MidasModule is ModuleBase, ModuleCheckBalance, ReentrancyGuardTransient
     /// @notice Thrown when Midas token is not supported by the module
     error UnsupportedMidasToken();
 
-    /// @notice Thrown when caller lacks required authorization
-    error Unauthorized();
 
     /// @notice Thrown when token decimals exceed the maximum allowed (18)
     error InvalidDecimals();
@@ -73,15 +71,25 @@ contract MidasModule is ModuleBase, ModuleCheckBalance, ReentrancyGuardTransient
     error InvalidMidasVault();
 
     /**
-     * @notice Initializes the contract with Midas vaults and their supported assets
+     * @notice Sets the immutable references on the implementation
      * @param _etherFiDataProvider Address of the EtherFiDataProvider contract
+     */
+    constructor(address _etherFiDataProvider) ModuleBase(_etherFiDataProvider) ModuleCheckBalance(_etherFiDataProvider) {
+        _disableInitializers();
+    }
+
+    /**
+     * @notice Sets up the proxy with the role registry and the Midas vaults and their supported assets
+     * @param _roleRegistry Address of the role registry contract
      * @param _midasTokens Array of Midas token addresses to initialize
      * @param _depositVaults Array of deposit vault addresses corresponding to the Midas tokens
      * @param _redemptionVaults Array of redemption vault addresses corresponding to the Midas tokens
      * @custom:throws InvalidInput If any provided address is zero or arrays are empty
      * @custom:throws ArrayLengthMismatch If the lengths of arrays mismatch
      */
-    constructor(address _etherFiDataProvider, address[] memory _midasTokens, address[] memory _depositVaults, address[] memory _redemptionVaults) ModuleBase(_etherFiDataProvider) ModuleCheckBalance(_etherFiDataProvider) {
+    function initialize(address _roleRegistry, address[] memory _midasTokens, address[] memory _depositVaults, address[] memory _redemptionVaults) external initializer {
+        __UpgradeableProxy_init(_roleRegistry);
+
         uint256 len = _midasTokens.length;
         if (len == 0) revert InvalidInput();
         if (len != _depositVaults.length || len != _redemptionVaults.length) revert ArrayLengthMismatch();

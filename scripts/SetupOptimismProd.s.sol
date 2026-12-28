@@ -264,7 +264,11 @@ contract SetupOptimismProd is Utils {
         ));
 
         console.log("Deploying OpenOceanSwapModule...");
-        openOceanSwapModule = OpenOceanSwapModule(deployCreate3(abi.encodePacked(type(OpenOceanSwapModule).creationCode, abi.encode(openOceanSwapRouter, p.dataProvider)), SALT_OPEN_OCEAN_SWAP_MODULE));
+        address openOceanSwapModuleImpl = address(new OpenOceanSwapModule(openOceanSwapRouter, p.dataProvider));
+        openOceanSwapModule = OpenOceanSwapModule(deployCreate3(
+            abi.encodePacked(type(UUPSProxy).creationCode, abi.encode(openOceanSwapModuleImpl, abi.encodeCall(OpenOceanSwapModule.initialize, (p.roleRegistry)))),
+            SALT_OPEN_OCEAN_SWAP_MODULE
+        ));
 
         console.log("Deploying EtherFiSafe + Factory...");
         safeImpl = EtherFiSafe(payable(deployCreate3(abi.encodePacked(type(EtherFiSafe).creationCode, abi.encode(p.dataProvider)), SALT_SAFE_IMPL)));

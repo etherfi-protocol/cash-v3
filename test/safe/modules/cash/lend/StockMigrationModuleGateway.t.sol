@@ -78,7 +78,7 @@ contract StockMigrationModuleGatewayTest is CashGatewayTestSetup {
         gw.setDriver(address(module), true);
         roleRegistry.grantRole(module.ETHER_FI_WALLET_ROLE(), keeper);
         roleRegistry.grantRole(roleRegistry.ADMIN_TIMELOCK_ROLE(), admin);
-        roleRegistry.grantRole(roleRegistry.PAUSER(), owner);
+        roleRegistry.grantRole(roleRegistry.PAUSE_ADMIN(), owner);
         vm.stopPrank();
 
         vm.prank(admin);

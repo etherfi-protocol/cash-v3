@@ -21,8 +21,8 @@ definition safeFactoryAdminRole() returns uint256 = require_uint256(keccak256("E
 definition cashModuleAdminRole() returns uint256 = require_uint256(keccak256("CASH_MODULE_CONTROLLER_ROLE"));
 definition etherFiWalletRole() returns uint256 = require_uint256(keccak256("ETHER_FI_WALLET_ROLE"));
 definition dataProviderAdminRole() returns uint256 = require_uint256(keccak256("DATA_PROVIDER_ADMIN_ROLE"));
-definition pauserRole() returns uint256 = require_uint256(keccak256("PAUSER"));
-definition unpauserRole() returns uint256 = require_uint256(keccak256("UNPAUSER"));
+definition pauserRole() returns uint256 = require_uint256(keccak256("TIMED_PAUSER"));
+definition unpauserRole() returns uint256 = require_uint256(keccak256("PAUSE_ADMIN"));
 
 function cvlHasRole(address holder, uint256 role) returns bool {
     if (role == safeFactoryAdminRole()) {

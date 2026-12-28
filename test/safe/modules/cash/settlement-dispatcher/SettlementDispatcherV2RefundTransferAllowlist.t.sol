@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+import { PausableUpgradeable } from "@openzeppelin/contracts-upgradeable/utils/PausableUpgradeable.sol";
 import { Test } from "forge-std/Test.sol";
 
 import { UUPSProxy } from "../../../../../src/UUPSProxy.sol";
@@ -30,6 +31,8 @@ contract SettlementDispatcherV2RefundTransferAllowlistTest is Test, Constants {
     address bridger = makeAddr("bridger");
     address dataProvider = makeAddr("dataProvider");
     address refundWallet = makeAddr("refundWallet");
+    address timedPauser = makeAddr("timedPauser");
+    address pauseAdmin = makeAddr("pauseAdmin");
 
     function setUp() public {
         vm.mockCall(dataProvider, abi.encodeWithSignature("getRefundWallet()"), abi.encode(refundWallet));
@@ -48,6 +51,8 @@ contract SettlementDispatcherV2RefundTransferAllowlistTest is Test, Constants {
         dispatcher.setUseSettlementDispatcherTimelock(true);
         roleRegistry.grantRole(ADMIN_TIMELOCK_ROLE, adminTimelock);
         roleRegistry.grantRole(BRIDGER_ROLE, bridger);
+        roleRegistry.grantRole(roleRegistry.TIMED_PAUSER(), timedPauser);
+        roleRegistry.grantRole(roleRegistry.PAUSE_ADMIN(), pauseAdmin);
         vm.stopPrank();
 
         _fund(dispatcher);
@@ -160,6 +165,50 @@ contract SettlementDispatcherV2RefundTransferAllowlistTest is Test, Constants {
         dispatcher.transferFundsToRefundWallet(ETH, 1 ether);
 
         assertEq(address(dispatcher).balance, 10 ether);
+    }
+
+    function test_transferFundsToRefundWallet_reverts_whenPaused() public {
+        _setAllowed(address(usdc), true);
+        _setAllowed(ETH, true);
+
+        vm.prank(pauseAdmin);
+        dispatcher.pause();
+
+        vm.startPrank(bridger);
+        vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
+        dispatcher.transferFundsToRefundWallet(address(usdc), 100e6);
+        vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
+        dispatcher.transferFundsToRefundWallet(address(usdc), 0);
+        vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
+        dispatcher.transferFundsToRefundWallet(ETH, 1 ether);
+        vm.stopPrank();
+
+        _assertUntouched();
+
+        vm.prank(pauseAdmin);
+        dispatcher.unpause();
+
+        vm.prank(bridger);
+        dispatcher.transferFundsToRefundWallet(address(usdc), 100e6);
+        assertEq(usdc.balanceOf(refundWallet), 100e6);
+    }
+
+    function test_transferFundsToRefundWallet_reverts_duringTimedPause_thenWorksOnceItLifts() public {
+        _setAllowed(address(usdc), true);
+
+        vm.prank(timedPauser);
+        dispatcher.pauseUntil(4 hours);
+
+        vm.prank(bridger);
+        vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
+        dispatcher.transferFundsToRefundWallet(address(usdc), 100e6);
+        _assertUntouched();
+
+        vm.warp(block.timestamp + 4 hours);
+
+        vm.prank(bridger);
+        dispatcher.transferFundsToRefundWallet(address(usdc), 100e6);
+        assertEq(usdc.balanceOf(refundWallet), 100e6);
     }
 
     function test_transferFundsToRefundWallet_transfersAllowedTokens() public {

@@ -2,10 +2,10 @@
 pragma solidity ^0.8.28;
 
 import { IERC20, SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import { ReentrancyGuardTransient } from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 
 import { ModuleBase } from "../ModuleBase.sol";
+import { UpgradeableProxy } from "../../utils/UpgradeableProxy.sol";
 import { ModuleCheckBalance } from "../ModuleCheckBalance.sol";
 import { IEtherFiSafe } from "../../interfaces/IEtherFiSafe.sol";
 import { IRoleRegistry } from "../../interfaces/IRoleRegistry.sol";
@@ -39,7 +39,7 @@ import { IBridgeModule } from "../../interfaces/IBridgeModule.sol";
  *      into the pending withdrawal, so a later admin change cannot alter an already-queued bridge.
  * @custom:security-contact security@etherfi.io
  */
-contract CCTPModule is ModuleBase, ModuleCheckBalance, ReentrancyGuardTransient, IBridgeModule {
+contract CCTPModule is ModuleBase, ModuleCheckBalance, UpgradeableProxy, IBridgeModule {
     using MessageHashUtils for bytes32;
     using SafeERC20 for IERC20;
 
@@ -160,8 +160,6 @@ contract CCTPModule is ModuleBase, ModuleCheckBalance, ReentrancyGuardTransient,
     error UnsupportedAsset();
     /// @notice Thrown when the (asset, destination domain) pair is not allowlisted.
     error UnsupportedRoute();
-    /// @notice Thrown when the caller lacks the required role or is not the expected contract.
-    error Unauthorized();
     /// @notice Thrown when no bridge is queued for the safe.
     error NoWithdrawalQueuedForCCTP();
     /// @notice Thrown when the CashModule's pending withdrawal does not match the queued bridge.
@@ -256,13 +254,22 @@ contract CCTPModule is ModuleBase, ModuleCheckBalance, ReentrancyGuardTransient,
     event BridgeCancelled(address indexed safe, uint32 indexed destDomain, address indexed asset, uint256 amount, bytes32 destRecipient);
 
     /**
-     * @notice Deploys the module with an initial set of asset configurations.
-     * @dev Routes start empty — `setAllowedRoutes` must be called before any bridge can be requested.
-     * @param _assets Assets to configure at deploy time.
-     * @param _assetConfigs Configuration for each asset, index-aligned with `_assets`.
-     * @param _etherFiDataProvider EtherFiDataProvider used to resolve the RoleRegistry and CashModule.
+     * @notice Sets the immutable references on the implementation
+     * @param _etherFiDataProvider Address of the EtherFi data provider
      */
-    constructor(address[] memory _assets, AssetConfig[] memory _assetConfigs, address _etherFiDataProvider) ModuleBase(_etherFiDataProvider) ModuleCheckBalance(_etherFiDataProvider) {
+    constructor(address _etherFiDataProvider) ModuleBase(_etherFiDataProvider) ModuleCheckBalance(_etherFiDataProvider) {
+        _disableInitializers();
+    }
+
+    /**
+     * @notice Sets up the proxy with the role registry and an initial set of asset configurations
+     * @dev Routes start empty: `setAllowedRoutes` must be called before any bridge can be requested
+     * @param _roleRegistry Address of the role registry contract
+     * @param _assets Array of asset addresses to configure
+     * @param _assetConfigs Array of corresponding asset configurations
+     */
+    function initialize(address _roleRegistry, address[] memory _assets, AssetConfig[] memory _assetConfigs) external initializer {
+        __UpgradeableProxy_init(_roleRegistry);
         _setAssetConfigs(_assets, _assetConfigs);
     }
 

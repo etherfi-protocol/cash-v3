@@ -19,8 +19,8 @@ contract AdapterStub {
 ///      roles on the live mainnet RoleRegistry.
 contract RoleRegistryStub {
     function hasRole(bytes32, address) external pure returns (bool) { return true; }
-    function onlyPauser(address) external pure { }
-    function onlyUnpauser(address) external pure { }
+    function onlyTimedPauser(address) external pure { }
+    function onlyPauseAdmin(address) external pure { }
     function onlyUpgrader(address) external pure { }
 }
 

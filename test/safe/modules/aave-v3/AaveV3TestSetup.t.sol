@@ -8,6 +8,8 @@ import { Test } from "forge-std/Test.sol";
 import { AaveV3Module, ModuleBase, ModuleCheckBalance } from "../../../../src/modules/aave-v3/AaveV3Module.sol";
 import { ArrayDeDupLib, EtherFiDataProvider, EtherFiSafe, EtherFiSafeErrors, SafeTestSetup, IDebtManager } from "../../SafeTestSetup.t.sol";
 import { ChainConfig } from "../../../utils/Utils.sol";
+import { UUPSProxy } from "../../../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../../../src/interfaces/IEtherFiDataProvider.sol";
 
 contract AaveV3TestSetup is SafeTestSetup {
     using MessageHashUtils for bytes32;
@@ -19,7 +21,7 @@ contract AaveV3TestSetup is SafeTestSetup {
         vm.skip(_cc.aaveV3Pool == address(0));
         super.setUp();
 
-        aaveV3Module = new AaveV3Module(chainConfig.aaveV3Pool, chainConfig.aaveV3IncentivesManager, chainConfig.aaveWrappedTokenGateway, address(dataProvider));
+        aaveV3Module = AaveV3Module(address(new UUPSProxy(address(new AaveV3Module(chainConfig.aaveV3Pool, chainConfig.aaveV3IncentivesManager, chainConfig.aaveWrappedTokenGateway, address(dataProvider))), abi.encodeCall(AaveV3Module.initialize, (address(IEtherFiDataProvider(address(dataProvider)).roleRegistry()))))));
 
         address[] memory modules = new address[](1);
         modules[0] = address(aaveV3Module);

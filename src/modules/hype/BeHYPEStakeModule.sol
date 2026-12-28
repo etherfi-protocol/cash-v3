@@ -6,11 +6,11 @@ import { Address } from "@openzeppelin/contracts/utils/Address.sol";
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import { ModuleBase } from "../ModuleBase.sol";
+import { UpgradeableProxy } from "../../utils/UpgradeableProxy.sol";
 import { ModuleCheckBalance } from "../ModuleCheckBalance.sol";
 import { ModuleLendGatewaySandwich } from "../ModuleLendGatewaySandwich.sol";
 import { IL2BeHYPEOAppStaker } from "../../interfaces/IL2BeHYPEOAppStaker.sol";
 import { IEtherFiSafe } from "../../interfaces/IEtherFiSafe.sol";
-import { IRoleRegistry } from "../../interfaces/IRoleRegistry.sol";
 
 /**
  * @title BeHYPEStakeModule
@@ -21,7 +21,7 @@ import { IRoleRegistry } from "../../interfaces/IRoleRegistry.sol";
  *      supplied to Aave, so the stake withdraws any shortfall of the input from the safe's Aave position
  *      first. There is no re-supply bookend because the beHYPE output arrives asynchronously, not in this call.
  */
-contract BeHYPEStakeModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySandwich {
+contract BeHYPEStakeModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySandwich, UpgradeableProxy {
     using MessageHashUtils for bytes32;
 
     /// @notice Reference to the L2BeHYPEOAppStaker contract for staking operations
@@ -60,13 +60,23 @@ contract BeHYPEStakeModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewayS
      * @param _staker Address of the L2BeHYPEOAppStaker contract
      * @param _whype Address of the WHYPE token contract
      * @param _beHYPE Address of the beHYPE token contract
-     * @dev Initializes the contract with required contract references
+     * @dev Sets the immutable contract references on the implementation
      */
-    constructor(address _dataProvider, address _staker, address _whype, address _beHYPE, uint32 _refundGasLimit) ModuleBase(_dataProvider) ModuleCheckBalance(_dataProvider) {
+    constructor(address _dataProvider, address _staker, address _whype, address _beHYPE) ModuleBase(_dataProvider) ModuleCheckBalance(_dataProvider) {
+        _disableInitializers();
         if (_staker == address(0) || _whype == address(0) || _beHYPE == address(0)) revert InvalidInput();
         staker = IL2BeHYPEOAppStaker(_staker);
         whype = _whype;
         beHYPE = _beHYPE;
+    }
+
+    /**
+     * @notice Sets up the proxy with the role registry and the refund gas limit
+     * @param _roleRegistry Address of the role registry contract
+     * @param _refundGasLimit Gas limit to use when refunding excess fees back to the admin
+     */
+    function initialize(address _roleRegistry, uint32 _refundGasLimit) external initializer {
+        __UpgradeableProxy_init(_roleRegistry);
         _getBeHYPEStakeModuleStorage().refundGasLimit = _refundGasLimit;
     }
 
@@ -98,8 +108,7 @@ contract BeHYPEStakeModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewayS
      * @custom:throws OnlyAdmin if the caller does not have ADMIN_ROLE
      */
     function setRefundGasLimit(uint32 refundGasLimit) external {
-        IRoleRegistry roleRegistry = IRoleRegistry(etherFiDataProvider.roleRegistry());
-        roleRegistry.onlyAdmin(msg.sender);
+        roleRegistry().onlyAdmin(msg.sender);
 
         _getBeHYPEStakeModuleStorage().refundGasLimit = refundGasLimit;
         emit RefundGasLimitUpdated(refundGasLimit);

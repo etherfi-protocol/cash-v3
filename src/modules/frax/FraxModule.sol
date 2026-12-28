@@ -2,7 +2,6 @@
 pragma solidity ^0.8.28;
 
 import { ERC20 } from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
-import { ReentrancyGuardTransient } from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import { SafeCast } from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 
@@ -12,6 +11,7 @@ import { IEtherFiSafe } from "../../interfaces/IEtherFiSafe.sol";
 import { IFraxCustodian } from "../../interfaces/IFraxCustodian.sol";
 import { IFraxRemoteHop, MessagingFee } from "../../interfaces/IFraxRemoteHop.sol";
 import { ModuleBase } from "../ModuleBase.sol";
+import { UpgradeableProxy } from "../../utils/UpgradeableProxy.sol";
 import { ModuleCheckBalance } from "../ModuleCheckBalance.sol";
 import { ModuleLendGatewaySandwich } from "../ModuleLendGatewaySandwich.sol";
 
@@ -25,7 +25,7 @@ import { ModuleLendGatewaySandwich } from "../ModuleLendGatewaySandwich.sol";
  *      withdraw leg goes through the Cash withdrawal flow, which already sources from Aave, so it is not
  *      sandwiched here.
  */
-contract FraxModule is ModuleBase, ModuleCheckBalance, ReentrancyGuardTransient, IBridgeModule, ModuleLendGatewaySandwich {
+contract FraxModule is ModuleBase, ModuleCheckBalance, UpgradeableProxy, IBridgeModule, ModuleLendGatewaySandwich {
     using MessageHashUtils for bytes32;
     using SafeCast for uint256;
 
@@ -82,8 +82,6 @@ contract FraxModule is ModuleBase, ModuleCheckBalance, ReentrancyGuardTransient,
     /// @notice Error thrown when no matching withdrawal is found for the safe
     error CannotFindMatchingWithdrawalForSafe();
 
-    /// @notice Thrown when a caller lacks the proper authorization for an operation
-    error Unauthorized();
 
     /// @notice Error for Invalid Owner quorum signatures
     error InvalidSignatures();
@@ -122,11 +120,20 @@ contract FraxModule is ModuleBase, ModuleCheckBalance, ReentrancyGuardTransient,
      * @custom:throws InvalidInput If any provided address is zero
      */
     constructor(address _etherFiDataProvider, address _fraxusd, address _custodian, address _remoteHop) ModuleBase(_etherFiDataProvider) ModuleCheckBalance(_etherFiDataProvider) {
+        _disableInitializers();
         if (_etherFiDataProvider == address(0) || _fraxusd == address(0) || _custodian == address(0) || _remoteHop == address(0)) revert InvalidInput();
 
         fraxusd = _fraxusd;
         custodian = _custodian;
         remoteHop = _remoteHop;
+    }
+
+    /**
+     * @notice Sets up the proxy with the role registry that gates upgrades and pause calls
+     * @param _roleRegistry Address of the role registry contract
+     */
+    function initialize(address _roleRegistry) external initializer {
+        __UpgradeableProxy_init(_roleRegistry);
     }
 
     /**

@@ -122,19 +122,19 @@ contract VerifyCashLendProdBytecode is Utils, ContractCodeChecker, CashLendProdC
         _checkStandard("FraxModule", address(new FraxModule(dataProvider, FraxModule(old[3]).fraxusd(), FraxModule(old[3]).custodian(), FraxModule(old[3]).remoteHop())));
         _checkStandard("StakeModule", address(new EtherFiStakeModule(dataProvider, address(EtherFiStakeModule(old[4]).syncPool()), EtherFiStakeModule(old[4]).weth(), EtherFiStakeModule(old[4]).weETH())));
         _checkStandard("MidasModule", _localMidas(old[5], dataProvider));
-        _checkStandard("BeHYPEModule", address(new BeHYPEStakeModule(dataProvider, address(BeHYPEStakeModule(old[6]).staker()), BeHYPEStakeModule(old[6]).whype(), BeHYPEStakeModule(old[6]).beHYPE(), BeHYPEStakeModule(old[6]).getRefundGasLimit())));
+        _checkStandard("BeHYPEModule", address(new BeHYPEStakeModule(dataProvider, address(BeHYPEStakeModule(old[6]).staker()), BeHYPEStakeModule(old[6]).whype(), BeHYPEStakeModule(old[6]).beHYPE())));
     }
 
     function _localLiquid(address old, address dataProvider, bool referrer) internal returns (address) {
         (address[] memory assets, address[] memory tellers) = _liquidConfig(EtherFiLiquidModule(old));
         address wethAddr = EtherFiLiquidModule(old).weth();
-        if (referrer) return address(new EtherFiLiquidModuleWithReferrer(assets, tellers, dataProvider, wethAddr));
-        return address(new EtherFiLiquidModule(assets, tellers, dataProvider, wethAddr));
+        if (referrer) return address(new EtherFiLiquidModuleWithReferrer(dataProvider, wethAddr));
+        return address(new EtherFiLiquidModule(dataProvider, wethAddr));
     }
 
     function _localMidas(address old, address dataProvider) internal returns (address) {
         (address[] memory tokens, address[] memory deposits, address[] memory redemptions) = _midasConfig(MidasModule(old));
-        return address(new MidasModule(dataProvider, tokens, deposits, redemptions));
+        return address(new MidasModule(dataProvider));
     }
 
     // ─────────────────────────────── comparisons ───────────────────────────────

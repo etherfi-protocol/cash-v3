@@ -889,8 +889,132 @@ contract PriceProviderV2Test is Test {
     function test_removeTokenConfig_reverts_unauthorized() public {
         address notOwner = makeAddr("notOwner");
         vm.prank(notOwner);
-        vm.expectRevert(RoleRegistry.OnlyAdmin.selector);
+        vm.expectRevert(UpgradeableProxy.OnlyRoleRegistryOwner.selector);
         priceProvider.removeTokenConfig(eth);
+    }
+
+    function test_removeTokenConfig_reverts_forAdminRole() public {
+        _addToken(matic, maticConfig);
+        address adminOnly = _adminOnly();
+
+        vm.prank(adminOnly);
+        vm.expectRevert(UpgradeableProxy.OnlyRoleRegistryOwner.selector);
+        priceProvider.removeTokenConfig(matic);
+
+        assertEq(priceProvider.tokenConfig(matic).oracle, maticConfig.oracle);
+    }
+
+    // ---------------------------------------------------------------
+    // Oracle swaps need the role registry owner (the upgrade timelock)
+    // ---------------------------------------------------------------
+
+    function test_setTokenConfig_adminRoleCanConfigureNewToken() public {
+        address adminOnly = _adminOnly();
+        address[] memory tokens = new address[](1);
+        tokens[0] = matic;
+        PriceProviderV2.Config[] memory configs = new PriceProviderV2.Config[](1);
+        configs[0] = maticConfig;
+
+        vm.prank(adminOnly);
+        priceProvider.setTokenConfig(tokens, configs);
+
+        assertEq(priceProvider.tokenConfig(matic).oracle, maticConfig.oracle);
+    }
+
+    function test_setTokenConfig_adminRoleCannotSwapExistingOracle() public {
+        address adminOnly = _adminOnly();
+        address oldOracle = priceProvider.tokenConfig(eth).oracle;
+
+        address[] memory tokens = new address[](1);
+        tokens[0] = eth;
+        PriceProviderV2.Config[] memory configs = new PriceProviderV2.Config[](1);
+        configs[0] = ethConfig;
+        configs[0].oracle = address(new MockChainlinkOracle(1, 8));
+
+        vm.prank(adminOnly);
+        vm.expectRevert(UpgradeableProxy.OnlyRoleRegistryOwner.selector);
+        priceProvider.setTokenConfig(tokens, configs);
+
+        // Changing any other field of a live config is a swap too
+        configs[0] = ethConfig;
+        configs[0].maxStaleness = 30 days;
+        vm.prank(adminOnly);
+        vm.expectRevert(UpgradeableProxy.OnlyRoleRegistryOwner.selector);
+        priceProvider.setTokenConfig(tokens, configs);
+
+        assertEq(priceProvider.tokenConfig(eth).oracle, oldOracle);
+    }
+
+    function test_setTokenConfig_adminRoleCannotSwapInsideMixedBatch() public {
+        address adminOnly = _adminOnly();
+
+        address[] memory tokens = new address[](2);
+        tokens[0] = matic;
+        tokens[1] = eth;
+        PriceProviderV2.Config[] memory configs = new PriceProviderV2.Config[](2);
+        configs[0] = maticConfig;
+        configs[1] = ethConfig;
+
+        vm.prank(adminOnly);
+        vm.expectRevert(UpgradeableProxy.OnlyRoleRegistryOwner.selector);
+        priceProvider.setTokenConfig(tokens, configs);
+
+        assertEq(priceProvider.tokenConfig(matic).oracle, address(0));
+    }
+
+    function test_setTokenConfig_adminRoleCannotSwapTokenItJustConfigured() public {
+        address adminOnly = _adminOnly();
+        address[] memory tokens = new address[](1);
+        tokens[0] = matic;
+        PriceProviderV2.Config[] memory configs = new PriceProviderV2.Config[](1);
+        configs[0] = maticConfig;
+
+        vm.startPrank(adminOnly);
+        priceProvider.setTokenConfig(tokens, configs);
+        vm.expectRevert(UpgradeableProxy.OnlyRoleRegistryOwner.selector);
+        priceProvider.setTokenConfig(tokens, configs);
+        vm.stopPrank();
+    }
+
+    function test_setTokenConfig_adminTimelockRoleCannotSwapExistingOracle() public {
+        address timelockOnly = makeAddr("timelockOnly");
+        vm.prank(owner);
+        roleRegistry.grantRole(keccak256("ADMIN_TIMELOCK_ROLE"), timelockOnly);
+
+        address[] memory tokens = new address[](1);
+        tokens[0] = eth;
+        PriceProviderV2.Config[] memory configs = new PriceProviderV2.Config[](1);
+        configs[0] = ethConfig;
+
+        vm.prank(timelockOnly);
+        vm.expectRevert(UpgradeableProxy.OnlyRoleRegistryOwner.selector);
+        priceProvider.setTokenConfig(tokens, configs);
+    }
+
+    function test_setTokenConfig_registryOwnerWithoutAdminRoleCanSwap() public {
+        vm.startPrank(owner);
+        roleRegistry.revokeRole(keccak256("ADMIN_ROLE"), owner);
+        roleRegistry.revokeRole(keccak256("ADMIN_TIMELOCK_ROLE"), owner);
+        vm.stopPrank();
+
+        address mockOracle = address(new MockChainlinkOracle(250000000000, 8));
+        address[] memory tokens = new address[](1);
+        tokens[0] = eth;
+        PriceProviderV2.Config[] memory configs = new PriceProviderV2.Config[](1);
+        configs[0] = ethConfig;
+        configs[0].oracle = mockOracle;
+        configs[0].oraclePriceDecimals = 8;
+
+        vm.prank(owner);
+        priceProvider.setTokenConfig(tokens, configs);
+
+        assertEq(priceProvider.tokenConfig(eth).oracle, mockOracle);
+    }
+
+    function _adminOnly() internal returns (address adminOnly) {
+        adminOnly = makeAddr("adminOnly");
+        vm.prank(owner);
+        roleRegistry.grantRole(keccak256("ADMIN_ROLE"), adminOnly);
     }
 
     function test_removeTokenConfig_reverts_tokenConfigNotSet() public {

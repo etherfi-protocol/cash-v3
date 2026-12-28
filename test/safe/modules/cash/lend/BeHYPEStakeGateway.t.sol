@@ -8,6 +8,8 @@ import { IL2BeHYPEOAppStaker } from "../../../../../src/interfaces/IL2BeHYPEOApp
 import { MockERC20 } from "../../../../../src/mocks/MockERC20.sol";
 import { BeHYPEStakeModule } from "../../../../../src/modules/hype/BeHYPEStakeModule.sol";
 import { CashGatewayTestSetup } from "./CashGatewayTestSetup.t.sol";
+import { UUPSProxy } from "../../../../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../../../../src/interfaces/IEtherFiDataProvider.sol";
 
 /// @dev Staker stub: pulls the WHYPE it is approved for and escrows it. beHYPE is delivered asynchronously on
 ///      the real staker, so the stub mints nothing back — matching the module having no re-supply bookend.
@@ -53,7 +55,7 @@ contract BeHYPEStakeGatewayTest is CashGatewayTestSetup {
 
         staker = new MockBeHYPEStaker(address(whype));
 
-        stakeModule = new BeHYPEStakeModule(address(dataProvider), address(staker), address(whype), address(beHYPE), 100_000);
+        stakeModule = BeHYPEStakeModule(address(new UUPSProxy(address(new BeHYPEStakeModule(address(dataProvider), address(staker), address(whype), address(beHYPE))), abi.encodeCall(BeHYPEStakeModule.initialize, (address(IEtherFiDataProvider(address(dataProvider)).roleRegistry()), 100_000)))));
         _enableModule(address(stakeModule));
 
         vm.startPrank(owner);

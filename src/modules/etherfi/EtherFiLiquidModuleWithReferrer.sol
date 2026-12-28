@@ -18,7 +18,7 @@ interface ILayerZeroTellerWithReferrer is ILayerZeroTeller {
  *      referrer. Everything else, including the Aave gateway sandwich, is inherited.
  */
 contract EtherFiLiquidModuleWithReferrer is EtherFiLiquidModule {
-    constructor(address[] memory _assets, address[] memory _tellers, address _etherFiDataProvider, address _weth) EtherFiLiquidModule(_assets, _tellers, _etherFiDataProvider, _weth) { }
+    constructor(address _etherFiDataProvider, address _weth) EtherFiLiquidModule(_etherFiDataProvider, _weth) { }
 
     /// @dev The referrer-flavored teller deposit, attributing no referrer.
     function _encodeTellerDeposit(address depositAsset, uint256 amountToDeposit, uint256 minReturn) internal pure override returns (bytes memory) {

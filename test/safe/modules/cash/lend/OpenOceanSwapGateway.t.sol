@@ -7,6 +7,8 @@ import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/Mes
 
 import { OpenOceanSwapModule } from "../../../../../src/modules/openocean-swap/OpenOceanSwapModule.sol";
 import { CashGatewayTestSetup } from "./CashGatewayTestSetup.t.sol";
+import { UUPSProxy } from "../../../../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../../../../src/interfaces/IEtherFiDataProvider.sol";
 
 /**
  * @title OpenOceanSwapGatewayTest
@@ -23,7 +25,7 @@ contract OpenOceanSwapGatewayTest is CashGatewayTestSetup {
     function setUp() public override {
         super.setUp();
 
-        swapModule = new OpenOceanSwapModule(openOceanSwapRouter, address(dataProvider));
+        swapModule = OpenOceanSwapModule(address(new UUPSProxy(address(new OpenOceanSwapModule(openOceanSwapRouter, address(dataProvider))), abi.encodeCall(OpenOceanSwapModule.initialize, (address(IEtherFiDataProvider(address(dataProvider)).roleRegistry()))))));
         _enableModule(address(swapModule));
 
         // The sandwich drives gateway withdraw / supply on the safe's behalf, so it must be an authorized driver.

@@ -5,6 +5,7 @@ import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/Mes
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 import { ModuleBase } from "../ModuleBase.sol";
+import { UpgradeableProxy } from "../../utils/UpgradeableProxy.sol";
 import { ModuleCheckBalance } from "../ModuleCheckBalance.sol";
 import { ModuleLendGatewaySandwich } from "../ModuleLendGatewaySandwich.sol";
 import { IL2SyncPool } from "../../../src/interfaces/IL2SyncPool.sol";
@@ -19,7 +20,7 @@ import { IEtherFiSafe } from "../../interfaces/IEtherFiSafe.sol";
  *      to Aave, so the deposit withdraws any shortfall of the input from the safe's Aave position first and
  *      re-supplies the weETH output when the gateway lists it as a reserve.
  */
-contract EtherFiStakeModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySandwich {
+contract EtherFiStakeModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySandwich, UpgradeableProxy {
     using MessageHashUtils for bytes32;
 
     /// @notice Reference to the L2SyncPool contract for staking operations
@@ -51,10 +52,19 @@ contract EtherFiStakeModule is ModuleBase, ModuleCheckBalance, ModuleLendGateway
      * @dev Initializes the contract with required contract references
      */
     constructor(address _dataProvider, address _syncPool, address _weth, address _weETH) ModuleBase(_dataProvider) ModuleCheckBalance(_dataProvider) {
+        _disableInitializers();
         if (_syncPool == address(0) || _weth == address(0) || _weETH == address(0)) revert InvalidInput();
         syncPool = IL2SyncPool(_syncPool);
         weth = _weth;
         weETH = _weETH;
+    }
+
+    /**
+     * @notice Sets up the proxy with the role registry that gates upgrades and pause calls
+     * @param _roleRegistry Address of the role registry contract
+     */
+    function initialize(address _roleRegistry) external initializer {
+        __UpgradeableProxy_init(_roleRegistry);
     }
 
     /**

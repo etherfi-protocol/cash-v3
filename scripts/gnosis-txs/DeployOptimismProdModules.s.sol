@@ -164,7 +164,7 @@ contract DeployOptimismProdModules is GnosisHelpers, Utils, Test {
         liquidTellers[3] = ebtcTeller;
 
         liquidModule = deployCreate3(
-            abi.encodePacked(type(EtherFiLiquidModule).creationCode, abi.encode(liquidAssets, liquidTellers, dataProvider, weth)),
+            abi.encodePacked(type(EtherFiLiquidModule).creationCode, abi.encode(dataProvider, weth)),
             SALT_LIQUID_MODULE
         );
         console.log("  EtherFiLiquidModule:", liquidModule);
@@ -176,7 +176,7 @@ contract DeployOptimismProdModules is GnosisHelpers, Utils, Test {
         referrerTellers[0] = sethfiTeller;
 
         liquidModuleReferrer = deployCreate3(
-            abi.encodePacked(type(EtherFiLiquidModuleWithReferrer).creationCode, abi.encode(referrerAssets, referrerTellers, dataProvider, weth)),
+            abi.encodePacked(type(EtherFiLiquidModuleWithReferrer).creationCode, abi.encode(dataProvider, weth)),
             SALT_LIQUID_MODULE_REFERRER
         );
         console.log("  EtherFiLiquidModuleWithReferrer:", liquidModuleReferrer);
@@ -191,7 +191,7 @@ contract DeployOptimismProdModules is GnosisHelpers, Utils, Test {
         stargateConfigs[1] = StargateModule.AssetConfig({isOFT: true, pool: weETH});
 
         stargateModule = deployCreate3(
-            abi.encodePacked(type(StargateModule).creationCode, abi.encode(stargateAssets, stargateConfigs, dataProvider)),
+            abi.encodePacked(type(StargateModule).creationCode, abi.encode(dataProvider)),
             SALT_STARGATE_MODULE
         );
         console.log("  StargateModule:", stargateModule);

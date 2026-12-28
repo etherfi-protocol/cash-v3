@@ -7,6 +7,8 @@ import { Utils, ChainConfig } from "./utils/Utils.sol";
 import { WormholeModule } from "../src/modules/wormhole/WormholeModule.sol";
 import { EtherFiDataProvider } from "../src/data-provider/EtherFiDataProvider.sol";
 import { ICashModule } from "../src/interfaces/ICashModule.sol";
+import { UUPSProxy } from "../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../src/interfaces/IEtherFiDataProvider.sol";
 
 contract DeployWormholeModule is Utils {
     WormholeModule wormholeModule;
@@ -38,7 +40,7 @@ contract DeployWormholeModule is Utils {
             dustDecimals: dustDecimals
         });
 
-        wormholeModule = new WormholeModule(assets, assetConfigs, dataProvider);
+        wormholeModule = WormholeModule(payable(address(new UUPSProxy(address(new WormholeModule(dataProvider)), abi.encodeCall(WormholeModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry()), assets, assetConfigs))))));
 
         address[] memory modules = new address[](1);
         modules[0] = address(wormholeModule);

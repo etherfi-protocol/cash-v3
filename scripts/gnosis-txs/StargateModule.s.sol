@@ -7,6 +7,8 @@ import { StargateModule } from "../../src/modules/stargate/StargateModule.sol";
 import { EtherFiDataProvider } from "../../src/data-provider/EtherFiDataProvider.sol";
 import { GnosisHelpers } from "../utils/GnosisHelpers.sol";
 import { Utils } from "../utils/Utils.sol";
+import { UUPSProxy } from "../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../src/interfaces/IEtherFiDataProvider.sol";
 
 contract DeployAndWhitelistStargateModule is GnosisHelpers, Utils {
     address safe = 0xA6cf33124cb342D1c604cAC87986B965F428AAC4;
@@ -43,7 +45,7 @@ contract DeployAndWhitelistStargateModule is GnosisHelpers, Utils {
             pool: address(weETH)
         });
 
-        stargateModule = new StargateModule(assets, assetConfigs, dataProvider);
+        stargateModule = StargateModule(payable(address(new UUPSProxy(address(new StargateModule(dataProvider)), abi.encodeCall(StargateModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry()), assets, assetConfigs))))));
 
         address[] memory modules = new address[](1);
         modules[0] = address(stargateModule);

@@ -8,6 +8,8 @@ import { EtherFiDataProvider } from "../../../src/data-provider/EtherFiDataProvi
 import { IRoleRegistry } from "../../../src/interfaces/IRoleRegistry.sol";
 import { AssetRecoveryModule } from "../../../src/modules/recovery/AssetRecoveryModule.sol";
 import { Utils } from "../../utils/Utils.sol";
+import { UUPSProxy } from "../../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../../src/interfaces/IEtherFiDataProvider.sol";
 
 /**
  * @notice DEV-ONLY. Deploys AssetRecoveryModule on Optimism without CREATE3 so dev addresses
@@ -42,7 +44,7 @@ contract DeployRecoveryDevOp is Utils {
             IRoleRegistry(roleRegistry).grantRole(adminRole, deployer);
         }
 
-        AssetRecoveryModule module = new AssetRecoveryModule(dataProvider, lzEndpoint, deployer);
+        AssetRecoveryModule module = AssetRecoveryModule(address(new UUPSProxy(address(new AssetRecoveryModule(dataProvider, lzEndpoint)), abi.encodeCall(AssetRecoveryModule.initialize, (deployer, address(IEtherFiDataProvider(dataProvider).roleRegistry()))))));
 
         address[] memory modules = new address[](1);
         modules[0] = address(module);

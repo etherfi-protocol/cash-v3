@@ -17,6 +17,8 @@ import { CashModuleSetters } from "../../src/modules/cash/CashModuleSetters.sol"
 import { CashLens } from "../../src/modules/cash/CashLens.sol";
 import { Utils, ChainConfig } from "../utils/Utils.sol";
 import { GnosisHelpers } from "../utils/GnosisHelpers.sol";
+import { UUPSProxy } from "../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../src/interfaces/IEtherFiDataProvider.sol";
 
 contract UpgradeDelays is Utils, Test, GnosisHelpers {
     address cashControllerSafe = 0xA6cf33124cb342D1c604cAC87986B965F428AAC4;
@@ -192,10 +194,10 @@ contract UpgradeDelays is Utils, Test, GnosisHelpers {
         cashModuleSettersImpl = address(new CashModuleSetters(dataProvider));
         cashLensImpl = address(new CashLens(cashModule, dataProvider));
         cashEventEmitterImpl = address(new CashEventEmitter(cashModule));
-        stakeModule = address(new EtherFiStakeModule(dataProvider, syncPool, weth, weETH));
-        liquidModule = address(new EtherFiLiquidModule(liquidAssets, liquidTellers, dataProvider, weth));
-        openOceanModule = address(new OpenOceanSwapModule(openOceanSwapRouter, dataProvider));
-        stargateModule = address(new StargateModule(stargateAssets, stargateAssetConfigs, dataProvider));
+        stakeModule = address(EtherFiStakeModule(address(new UUPSProxy(address(new EtherFiStakeModule(dataProvider, syncPool, weth, weETH)), abi.encodeCall(EtherFiStakeModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry())))))));
+        liquidModule = address(EtherFiLiquidModule(address(new UUPSProxy(address(new EtherFiLiquidModule(dataProvider, weth)), abi.encodeCall(EtherFiLiquidModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry()), liquidAssets, liquidTellers))))));
+        openOceanModule = address(OpenOceanSwapModule(address(new UUPSProxy(address(new OpenOceanSwapModule(openOceanSwapRouter, dataProvider)), abi.encodeCall(OpenOceanSwapModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry())))))));
+        stargateModule = address(StargateModule(payable(address(new UUPSProxy(address(new StargateModule(dataProvider)), abi.encodeCall(StargateModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry()), stargateAssets, stargateAssetConfigs)))))));
     }
 }
 

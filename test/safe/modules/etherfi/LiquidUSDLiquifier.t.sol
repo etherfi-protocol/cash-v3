@@ -153,7 +153,7 @@ contract LiquidUSDLiquifierTest is SafeTestSetup {
     }
 
     function test_RepayUsingLiquidUSD_RevertsWhenPaused() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         liquidUSDLiquifier.pause();
 
         vm.prank(etherFiWallet);

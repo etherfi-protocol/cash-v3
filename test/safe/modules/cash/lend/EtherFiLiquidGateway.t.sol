@@ -11,6 +11,7 @@ import { ILayerZeroTeller, BoringVault } from "../../../../../src/interfaces/ILa
 import { ModuleLendGatewaySandwich } from "../../../../../src/modules/ModuleLendGatewaySandwich.sol";
 import { CashGatewayTestSetup } from "./CashGatewayTestSetup.t.sol";
 import { ISpoke } from "aave-v4/spoke/interfaces/ISpoke.sol";
+import { UUPSProxy } from "../../../../../src/UUPSProxy.sol";
 
 /// @dev Vault and teller in one: an ERC20 receipt whose deposit pulls the underlying (approved to this
 ///      contract, as the module approves the liquid asset) and mints receipt shares 1:1.
@@ -77,7 +78,7 @@ contract EtherFiLiquidGatewayTest is CashGatewayTestSetup {
         // The receipt token is a listed Aave reserve (the LiquidUSD-listed decision): $1-priced like USDC.
         uint256 liquidReserveId = _addAaveReserve(address(liquidVault), usdcUsdOracle, _usdcCollateralFactorBps(), false);
 
-        liquidModule = new EtherFiLiquidModule(_addr1(address(liquidVault)), _addr1(address(liquidVault)), address(dataProvider), chainConfig.weth);
+        liquidModule = EtherFiLiquidModule(address(new UUPSProxy(address(new EtherFiLiquidModule(address(dataProvider), chainConfig.weth)), abi.encodeCall(EtherFiLiquidModule.initialize, (address(roleRegistry), _addr1(address(liquidVault)), _addr1(address(liquidVault)))))));
         _enableModule(address(liquidModule));
 
         vm.startPrank(owner);

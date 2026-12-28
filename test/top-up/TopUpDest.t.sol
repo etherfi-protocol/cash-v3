@@ -85,8 +85,8 @@ contract TopUpDestTest is Utils, Constants {
         roleRegistry.grantRole(TOP_UP_DEPOSITOR_ROLE, depositor);
         roleRegistry.grantRole(TOP_UP_ROLE, topUpRole);
         roleRegistry.grantRole(keccak256("ADMIN_TIMELOCK_ROLE"), owner);
-        roleRegistry.grantRole(roleRegistry.PAUSER(), pauser);
-        roleRegistry.grantRole(roleRegistry.UNPAUSER(), unpauser);
+        roleRegistry.grantRole(roleRegistry.TIMED_PAUSER(), pauser);
+        roleRegistry.grantRole(roleRegistry.PAUSE_ADMIN(), unpauser);
 
         // Deploy TopUpDest
         address topUpDestImpl = address(new TopUpDest(address(dataProvider), weth));
@@ -340,7 +340,7 @@ contract TopUpDestTest is Utils, Constants {
         topUpDest.deposit(address(token1), DEPOSIT_AMOUNT);
 
         // Pause the contract
-        vm.prank(pauser);
+        vm.prank(unpauser);
         topUpDest.pause();
 
         vm.startPrank(topUpRole);
@@ -381,7 +381,7 @@ contract TopUpDestTest is Utils, Constants {
 
     function test_pause_unpause() public {
         // Pause the contract
-        vm.prank(pauser);
+        vm.prank(unpauser);
         topUpDest.pause();
 
         // Check it's paused
@@ -406,7 +406,7 @@ contract TopUpDestTest is Utils, Constants {
 
     function test_unpause_fails_whenCallerNotUnpauser() public {
         // First pause the contract
-        vm.prank(pauser);
+        vm.prank(unpauser);
         topUpDest.pause();
 
         vm.startPrank(nonUser);
@@ -614,7 +614,7 @@ contract TopUpDestTest is Utils, Constants {
     function test_wrapStock_fails_whenPaused() public {
         (MockERC20 raw,) = _stockPair();
         raw.mint(address(topUpDest), TOP_UP_AMOUNT);
-        vm.prank(pauser);
+        vm.prank(unpauser);
         topUpDest.pause();
         vm.prank(topUpRole);
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);

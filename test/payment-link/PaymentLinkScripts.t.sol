@@ -296,6 +296,9 @@ contract PaymentLinkScriptsTest is Test {
         new BytecodeHarness("mainnet").run();
 
         // 3. The enable 3CP: writes both bundles and simulates schedule -> 8h -> execute.
+        //    The simulation pauses the module as the Safe. A module built from this source checks
+        //    PAUSE_ADMIN, which the registry at this fork block predates, so apply that upgrade first.
+        _upgradeProdRoleRegistryPauseRoles();
         Enable3CPHarness gen = _new3CP();
         gen.run();
         _assertBundle(gen.step1Path(), bytes4(keccak256("scheduleBatch(address[],uint256[],bytes[],bytes32,bytes32,uint256)")));
@@ -703,6 +706,16 @@ contract PaymentLinkScriptsTest is Test {
 
     /// @dev Runs the real prod deploy and keeps the calldata it sent for the proxy, which the
     ///      3CP's provenance check is then given in place of an on-chain transaction.
+    /// @dev Upgrades the forked prod RoleRegistry to this source and gives the Safe PAUSE_ADMIN,
+    ///      the role that replaced UNPAUSER.
+    function _upgradeProdRoleRegistryPauseRoles() internal {
+        address newImpl = address(new RoleRegistry(address(prodRoleRegistry.etherFiDataProvider())));
+        vm.startPrank(prodRoleRegistry.owner());
+        prodRoleRegistry.upgradeToAndCall(newImpl, "");
+        prodRoleRegistry.grantRole(prodRoleRegistry.PAUSE_ADMIN(), PROD_SAFE);
+        vm.stopPrank();
+    }
+
     function _deployProd() internal {
         vm.startStateDiffRecording();
         new DeployHarness("mainnet", deployerPk).run();

@@ -41,8 +41,8 @@ contract RoleRegistryTest is Test {
         roleRegistry = RoleRegistry(address(new UUPSProxy(roleRegistryImpl, abi.encodeWithSelector(RoleRegistry.initialize.selector, owner))));
 
         // Set up roles
-        roleRegistry.grantRole(roleRegistry.PAUSER(), pauser);
-        roleRegistry.grantRole(roleRegistry.UNPAUSER(), unpauser);
+        roleRegistry.grantRole(roleRegistry.TIMED_PAUSER(), pauser);
+        roleRegistry.grantRole(roleRegistry.PAUSE_ADMIN(), unpauser);
 
         // Set up mock for EtherFiDataProvider
         vm.mockCall(dataProviderMock, abi.encodeWithSelector(IEtherFiDataProvider.isEtherFiSafe.selector, safe), abi.encode(true));
@@ -228,19 +228,19 @@ contract RoleRegistryTest is Test {
 
     function test_checkRoles_doesNotRevert_whenAccountHasAnyRole() public view {
         bytes32[] memory roles = new bytes32[](2);
-        roles[0] = roleRegistry.PAUSER();
-        roles[1] = roleRegistry.UNPAUSER();
+        roles[0] = roleRegistry.TIMED_PAUSER();
+        roles[1] = roleRegistry.PAUSE_ADMIN();
 
         bytes memory encodedRoles = abi.encode(roles);
 
-        // Should not revert for account with PAUSER role
+        // Should not revert for account with TIMED_PAUSER role
         roleRegistry.checkRoles(pauser, encodedRoles);
     }
 
     function test_checkRoles_reverts_whenAccountHasNoRoles() public {
         bytes32[] memory roles = new bytes32[](2);
-        roles[0] = roleRegistry.PAUSER();
-        roles[1] = roleRegistry.UNPAUSER();
+        roles[0] = roleRegistry.TIMED_PAUSER();
+        roles[1] = roleRegistry.PAUSE_ADMIN();
 
         bytes memory encodedRoles = abi.encode(roles);
 
@@ -252,8 +252,8 @@ contract RoleRegistryTest is Test {
     // hasRole Tests
 
     function test_hasRole_returnsCorrectStatus() public view {
-        assertTrue(roleRegistry.hasRole(roleRegistry.PAUSER(), pauser), "Should return true for account with role");
-        assertFalse(roleRegistry.hasRole(roleRegistry.PAUSER(), nonAdmin), "Should return false for account without role");
+        assertTrue(roleRegistry.hasRole(roleRegistry.TIMED_PAUSER(), pauser), "Should return true for account with role");
+        assertFalse(roleRegistry.hasRole(roleRegistry.TIMED_PAUSER(), nonAdmin), "Should return false for account without role");
     }
 
     // grantRole Tests
@@ -288,7 +288,7 @@ contract RoleRegistryTest is Test {
     }
 
     function test_revokeRole_reverts_whenCalledByNonOwner() public {
-        bytes32 pauserRole = roleRegistry.PAUSER();
+        bytes32 pauserRole = roleRegistry.TIMED_PAUSER();
 
         vm.expectRevert(EnumerableRolesUnauthorized.selector);
         vm.prank(nonAdmin);
@@ -298,7 +298,7 @@ contract RoleRegistryTest is Test {
     // roleHolders Tests
 
     function test_roleHolders_returnsCorrectAccounts() public view {
-        address[] memory holders = roleRegistry.roleHolders(roleRegistry.PAUSER());
+        address[] memory holders = roleRegistry.roleHolders(roleRegistry.TIMED_PAUSER());
 
         assertEq(holders.length, 1, "Should return correct number of role holders");
         assertEq(holders[0], pauser, "Should return the correct role holder");
@@ -315,25 +315,49 @@ contract RoleRegistryTest is Test {
         roleRegistry.onlyUpgrader(nonAdmin);
     }
 
-    // onlyPauser Tests
+    // onlyTimedPauser Tests
 
-    function test_onlyPauser_doesNotRevert_forPauser() public view {
+    function test_onlyTimedPauser_doesNotRevert_forTimedPauser() public view {
+        roleRegistry.onlyTimedPauser(pauser);
+    }
+
+    function test_onlyTimedPauser_reverts_forNonTimedPauser() public {
+        vm.expectRevert(RoleRegistry.OnlyTimedPauser.selector);
+        roleRegistry.onlyTimedPauser(nonAdmin);
+    }
+
+    function test_onlyTimedPauser_reverts_forPauseAdmin() public {
+        vm.expectRevert(RoleRegistry.OnlyTimedPauser.selector);
+        roleRegistry.onlyTimedPauser(unpauser);
+    }
+
+    // onlyPauseAdmin Tests
+
+    function test_onlyPauseAdmin_doesNotRevert_forPauseAdmin() public view {
+        roleRegistry.onlyPauseAdmin(unpauser);
+    }
+
+    function test_onlyPauseAdmin_reverts_forNonPauseAdmin() public {
+        vm.expectRevert(RoleRegistry.OnlyPauseAdmin.selector);
+        roleRegistry.onlyPauseAdmin(nonAdmin);
+    }
+
+    function test_onlyPauseAdmin_reverts_forTimedPauser() public {
+        vm.expectRevert(RoleRegistry.OnlyPauseAdmin.selector);
+        roleRegistry.onlyPauseAdmin(pauser);
+    }
+
+    // Legacy checks that implementations from before pauseUntil still call
+
+    function test_onlyPauser_reverts_forTimedPauser() public {
+        vm.expectRevert(RoleRegistry.OnlyPauser.selector);
         roleRegistry.onlyPauser(pauser);
     }
 
-    function test_onlyPauser_reverts_forNonPauser() public {
-        vm.expectRevert(RoleRegistry.OnlyPauser.selector);
-        roleRegistry.onlyPauser(nonAdmin);
-    }
-
-    // onlyUnpauser Tests
-
-    function test_onlyUnpauser_doesNotRevert_forUnpauser() public view {
+    function test_onlyUnpauser_checksPauseAdmin() public {
         roleRegistry.onlyUnpauser(unpauser);
-    }
 
-    function test_onlyUnpauser_reverts_forNonUnpauser() public {
-        vm.expectRevert(RoleRegistry.OnlyUnpauser.selector);
+        vm.expectRevert(RoleRegistry.OnlyPauseAdmin.selector);
         roleRegistry.onlyUnpauser(nonAdmin);
     }
 

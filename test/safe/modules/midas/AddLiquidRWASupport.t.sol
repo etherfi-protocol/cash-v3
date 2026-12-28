@@ -9,6 +9,8 @@ import { IDebtManager } from "../../../../src/interfaces/IDebtManager.sol";
 import { MidasModule } from "../../../../src/modules/midas/MidasModule.sol";
 import { IAggregatorV3, PriceProvider } from "../../../../src/oracle/PriceProvider.sol";
 import { MessageHashUtils, SafeTestSetup } from "../../SafeTestSetup.t.sol";
+import { UUPSProxy } from "../../../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../../../src/interfaces/IEtherFiDataProvider.sol";
 
 /**
  * @title AddLiquidRWASupportTest
@@ -65,7 +67,7 @@ contract AddLiquidRWASupportTest is SafeTestSetup {
         address[] memory redemptionVaults = new address[](1);
         redemptionVaults[0] = REDEMPTION_VAULT;
 
-        midasModule = new MidasModule(address(dataProvider), midasTokens, depositVaults, redemptionVaults);
+        midasModule = MidasModule(address(new UUPSProxy(address(new MidasModule(address(dataProvider))), abi.encodeCall(MidasModule.initialize, (address(IEtherFiDataProvider(address(dataProvider)).roleRegistry()), midasTokens, depositVaults, redemptionVaults)))));
 
         address[] memory modules = new address[](1);
         modules[0] = address(midasModule);

@@ -71,7 +71,7 @@ contract DeployTradingSafeWithdrawModuleDev is Utils {
         require(registry.owner() == DEV_ADMIN, "dev admin does not own the dev RoleRegistry");
 
         bytes32 pauser = registry.PAUSER();
-        bytes32 unpauser = registry.UNPAUSER();
+        bytes32 unpauser = keccak256("UNPAUSER");
         bytes32 dataProviderAdmin = keccak256("ADMIN_TIMELOCK_ROLE");
         require(pauser == keccak256("PAUSER") && unpauser == keccak256("UNPAUSER"), "unexpected role hashes");
 

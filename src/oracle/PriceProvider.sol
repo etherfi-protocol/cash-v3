@@ -175,14 +175,37 @@ contract PriceProvider is UpgradeableProxy {
     }
 
     /**
-     * @notice Updates the price oracle configurations for multiple tokens
-     * @dev Only callable by addresses with ADMIN_ROLE
+     * @notice Sets the price oracle configurations for multiple tokens
+     * @dev ADMIN_ROLE can configure tokens that have no oracle yet. Replacing the config of a token that
+     *      already has an oracle swaps its price source, so only the role registry owner (the upgrade
+     *      timelock) can do it
      * @param _tokens Array of token addresses to configure
      * @param _configs Array of configurations corresponding to each token
+     * @custom:throws OnlyRoleRegistryOwner If a token already has an oracle and the caller is not the role registry owner
      * @custom:throws ArrayLengthMismatch If arrays have different lengths
      */
-    function setTokenConfig(address[] calldata _tokens, Config[] calldata _configs) external onlyAdmin {
+    function setTokenConfig(address[] calldata _tokens, Config[] calldata _configs) external {
+        if (roleRegistry().owner() != msg.sender) {
+            if (_anyOracleSet(_tokens)) revert OnlyRoleRegistryOwner();
+            roleRegistry().onlyAdmin(msg.sender);
+        }
         _setTokenConfig(_tokens, _configs);
+    }
+
+    /**
+     * @dev Returns true if any of the tokens already has an oracle configured
+     * @param _tokens Array of token addresses to check
+     */
+    function _anyOracleSet(address[] calldata _tokens) internal view returns (bool) {
+        mapping(address token => Config tokenConfig) storage configs = _getPriceProviderStorage().tokenConfig;
+        uint256 len = _tokens.length;
+        for (uint256 i = 0; i < len; ) {
+            if (configs[_tokens[i]].oracle != address(0)) return true;
+            unchecked {
+                ++i;
+            }
+        }
+        return false;
     }
 
     /**

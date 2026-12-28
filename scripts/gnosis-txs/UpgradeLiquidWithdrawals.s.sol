@@ -12,6 +12,8 @@ import { EtherFiLiquidModule } from "../../src/modules/etherfi/EtherFiLiquidModu
 import { OpenOceanSwapModule } from "../../src/modules/openocean-swap/OpenOceanSwapModule.sol";
 import { Utils } from "../utils/Utils.sol";
 import { GnosisHelpers } from "../utils/GnosisHelpers.sol";
+import { UUPSProxy } from "../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../src/interfaces/IEtherFiDataProvider.sol";
 
 
 contract UpgradeLiquidWithdrawals is GnosisHelpers, Utils {
@@ -135,7 +137,7 @@ contract UpgradeLiquidWithdrawals is GnosisHelpers, Utils {
     }
 
     function _deploySwapModule() internal {
-        openOceanSwapModule = new OpenOceanSwapModule(openOceanSwapRouter, dataProvider);
+        openOceanSwapModule = OpenOceanSwapModule(address(new UUPSProxy(address(new OpenOceanSwapModule(openOceanSwapRouter, dataProvider)), abi.encodeCall(OpenOceanSwapModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry()))))));
     }
 
     function _deployLiquidModule() internal {
@@ -153,7 +155,7 @@ contract UpgradeLiquidWithdrawals is GnosisHelpers, Utils {
         tellers[3] = eUsdTeller;
         tellers[4] = ebtcTeller;
 
-        liquidModule = new EtherFiLiquidModule(assets, tellers, dataProvider, weth);
+        liquidModule = EtherFiLiquidModule(address(new UUPSProxy(address(new EtherFiLiquidModule(dataProvider, weth)), abi.encodeCall(EtherFiLiquidModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry()), assets, tellers)))));
     }
 
     function _whitelistModules() internal returns (string memory) {

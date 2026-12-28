@@ -258,7 +258,7 @@ contract DeployRoleRegatingOPDev is Utils {
 
         (address[] memory assets, address[] memory tellers) = _liquidAssetsAndTellers(OLD_LIQUID_MODULE, candidates);
 
-        module = _deploy("EtherFiLiquidModule", abi.encodePacked(type(EtherFiLiquidModule).creationCode, abi.encode(assets, tellers, DATA_PROVIDER, WETH)));
+        module = _deploy("EtherFiLiquidModule", abi.encodePacked(type(EtherFiLiquidModule).creationCode, abi.encode(DATA_PROVIDER, WETH)));
         console2.log("  EtherFiLiquidModule:", module);
 
         for (uint256 i = 0; i < assets.length; ++i) {
@@ -275,7 +275,7 @@ contract DeployRoleRegatingOPDev is Utils {
 
         (address[] memory assets, address[] memory tellers) = _liquidAssetsAndTellers(OLD_LIQUID_MODULE_REFERRER, candidates);
 
-        module = _deploy("EtherFiLiquidModuleWithReferrer", abi.encodePacked(type(EtherFiLiquidModuleWithReferrer).creationCode, abi.encode(assets, tellers, DATA_PROVIDER, WETH)));
+        module = _deploy("EtherFiLiquidModuleWithReferrer", abi.encodePacked(type(EtherFiLiquidModuleWithReferrer).creationCode, abi.encode(DATA_PROVIDER, WETH)));
         console2.log("  EtherFiLiquidModuleWithReferrer:", module);
 
         for (uint256 i = 0; i < assets.length; ++i) {
@@ -327,7 +327,7 @@ contract DeployRoleRegatingOPDev is Utils {
             configs[i] = c[i];
         }
 
-        module = _deploy("StargateModule", abi.encodePacked(type(StargateModule).creationCode, abi.encode(assets, configs, DATA_PROVIDER)));
+        module = _deploy("StargateModule", abi.encodePacked(type(StargateModule).creationCode, abi.encode(DATA_PROVIDER)));
         console2.log("  StargateModule:", module);
     }
 
@@ -337,7 +337,7 @@ contract DeployRoleRegatingOPDev is Utils {
         address beHYPE = BeHYPEStakeModule(payable(OLD_BEHYPE_STAKE_MODULE)).beHYPE();
         uint32 refundGasLimit = BeHYPEStakeModule(payable(OLD_BEHYPE_STAKE_MODULE)).getRefundGasLimit();
 
-        module = _deploy("BeHYPEStakeModule", abi.encodePacked(type(BeHYPEStakeModule).creationCode, abi.encode(DATA_PROVIDER, staker, whype, beHYPE, refundGasLimit)));
+        module = _deploy("BeHYPEStakeModule", abi.encodePacked(type(BeHYPEStakeModule).creationCode, abi.encode(DATA_PROVIDER, staker, whype, beHYPE)));
         console2.log("  BeHYPEStakeModule:", module);
     }
 
@@ -366,7 +366,7 @@ contract DeployRoleRegatingOPDev is Utils {
             redemptionVaults[i] = red[i];
         }
 
-        module = _deploy("MidasModule", abi.encodePacked(type(MidasModule).creationCode, abi.encode(DATA_PROVIDER, midasTokens, depositVaults, redemptionVaults)));
+        module = _deploy("MidasModule", abi.encodePacked(type(MidasModule).creationCode, abi.encode(DATA_PROVIDER)));
         console2.log("  MidasModule:", module);
     }
 

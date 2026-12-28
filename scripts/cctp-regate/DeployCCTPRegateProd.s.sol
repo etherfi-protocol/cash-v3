@@ -66,7 +66,7 @@ contract DeployCCTPRegateProd is EtherFiDeployerHelper {
         cfgs[0] = CCTPModule.AssetConfig({ tokenMessenger: TOKEN_MESSENGER, maxFeeBps: MAX_FEE_BPS, providerFeeBps: PROVIDER_FEE_BPS });
 
         vm.startBroadcast(deployerPk);
-        address module = _create3(MODULE_SALT, type(CCTPModule).creationCode, abi.encode(assets, cfgs, dataProvider));
+        address module = _create3(MODULE_SALT, type(CCTPModule).creationCode, abi.encode(dataProvider));
         vm.stopBroadcast();
 
         require(module == EXPECTED_MODULE, "module did not land at the pinned address");

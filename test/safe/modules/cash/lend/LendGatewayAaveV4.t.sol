@@ -405,10 +405,33 @@ contract LendGatewayAaveV4Test is CashGatewayTestSetup {
         assertFalse(gw.isDriver(makeAddr("random")));
     }
 
-    function test_setReserveId_requiresGatewayAdminRole() public {
+    function test_setReserveId_requiresAdminTimelockRole() public {
         vm.prank(makeAddr("notAdmin"));
-        vm.expectRevert(RoleRegistry.OnlyAdmin.selector);
+        vm.expectRevert(RoleRegistry.OnlyAdminTimelock.selector);
         gw.setReserveId(address(weETH), weethReserveId);
+    }
+
+    /// ADMIN_ROLE alone takes effect instantly, so it cannot map an asset to a reserve; the timelock role can.
+    function test_setReserveId_adminRoleAloneReverts_adminTimelockSucceeds() public {
+        // _addAaveReserve manages its own aaveAdmin prank, so list the idle USDT reserve before pranking owner
+        uint256 usdtReserveId = _addAaveReserve(address(usdt), usdcUsdOracle, _usdcCollateralFactorBps(), true);
+
+        address adminOnly = makeAddr("adminOnly");
+        address timelockOnly = makeAddr("timelockOnly");
+        vm.startPrank(owner);
+        roleRegistry.grantRole(roleRegistry.ADMIN_ROLE(), adminOnly);
+        roleRegistry.grantRole(roleRegistry.ADMIN_TIMELOCK_ROLE(), timelockOnly);
+        vm.stopPrank();
+
+        vm.prank(adminOnly);
+        vm.expectRevert(RoleRegistry.OnlyAdminTimelock.selector);
+        gw.setReserveId(address(usdt), usdtReserveId);
+        vm.expectRevert(abi.encodeWithSelector(LendGateway.AssetNotRegistered.selector, address(usdt)));
+        gw.reserveIdOf(address(usdt));
+
+        vm.prank(timelockOnly);
+        gw.setReserveId(address(usdt), usdtReserveId);
+        assertEq(gw.reserveIdOf(address(usdt)), usdtReserveId);
     }
 
     // ----------------------------------------------------------------- registry management
@@ -694,7 +717,7 @@ contract LendGatewayAaveV4Test is CashGatewayTestSetup {
     function test_pauseBlocksOpsThenUnpauseResumes() public {
         deal(address(weETH), address(safe), 2 ether);
 
-        vm.prank(pauser);
+        vm.prank(unpauser);
         gw.pause();
         vm.prank(driver);
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);

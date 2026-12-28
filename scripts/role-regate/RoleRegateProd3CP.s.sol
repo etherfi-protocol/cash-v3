@@ -429,7 +429,7 @@ contract RoleRegateProd3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCode
         address[] memory r = new address[](1);
         r[0] = redemptions[0];
         vm.prank(OPERATING_TIMELOCK);
-        vm.expectRevert(MidasModule.Unauthorized.selector);
+        vm.expectRevert(UpgradeableProxy.Unauthorized.selector);
         MidasModule(NEW_MIDAS).addMidasVaults(one, d, r);
     }
 
@@ -447,7 +447,7 @@ contract RoleRegateProd3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCode
         _create3(LIQUIFIER_IMPL_SALT, type(LiquidUSDLiquifierOPModule).creationCode, abi.encode(DEBT_MANAGER, OP_DATA_PROVIDER));
         _create3(FRAX_SALT, type(FraxModule).creationCode, abi.encode(OP_DATA_PROVIDER, FRAXUSD, FRAX_CUSTODIAN, FRAX_REMOTE_HOP));
         (address[] memory tokens, address[] memory deposits, address[] memory redemptions) = _midasArgs();
-        _create3(MIDAS_SALT, type(MidasModule).creationCode, abi.encode(OP_DATA_PROVIDER, tokens, deposits, redemptions));
+        _create3(MIDAS_SALT, type(MidasModule).creationCode, abi.encode(OP_DATA_PROVIDER));
         vm.stopPrank();
 
         require(_predictAddress(LIB_SALT) == LEND_RESERVE_LIB && _predictAddress(GW_IMPL_SALT) == NEW_GW_IMPL, "salt pins moved");
@@ -457,7 +457,7 @@ contract RoleRegateProd3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCode
         requireCodeMatchAllowingAddressEmbeds("LendGatewayImpl", NEW_GW_IMPL, address(new LendGateway(OP_DATA_PROVIDER, AAVE_SPOKE)));
         requireCodeMatchAllowingAddressEmbeds("LiquidUSDLiquifierOPImpl", NEW_LIQUIFIER_IMPL, address(new LiquidUSDLiquifierOPModule(DEBT_MANAGER, OP_DATA_PROVIDER)));
         requireExactCodeMatch("FraxModule", NEW_FRAX, address(new FraxModule(OP_DATA_PROVIDER, FRAXUSD, FRAX_CUSTODIAN, FRAX_REMOTE_HOP)));
-        requireExactCodeMatch("MidasModule", NEW_MIDAS, address(new MidasModule(OP_DATA_PROVIDER, tokens, deposits, redemptions)));
+        requireExactCodeMatch("MidasModule", NEW_MIDAS, address(new MidasModule(OP_DATA_PROVIDER)));
     }
 
     function _logParity(string memory what, bool oldFrax, bool newFrax, bool oldMidas, bool newMidas) internal pure {
@@ -549,11 +549,11 @@ contract RoleRegateProd3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCode
         (address[] memory assets, address[] memory tellers) = _depositArgs();
         vm.startPrank(DEPLOYER.getDeployers()[0]);
         _create3(ETH_DP_IMPL_SALT, type(EtherFiDataProvider).creationCode, "");
-        _create3(DEPOSIT_SALT, type(TradingSafeLiquidDepositModule).creationCode, abi.encode(assets, tellers, ETH_DATA_PROVIDER));
+        _create3(DEPOSIT_SALT, type(TradingSafeLiquidDepositModule).creationCode, abi.encode(ETH_DATA_PROVIDER));
         vm.stopPrank();
         require(_predictAddress(DEPOSIT_SALT) == NEW_DEPOSIT_MODULE && _predictAddress(ETH_DP_IMPL_SALT) == ETH_DP_IMPL, "salt pins moved");
         requireCodeMatchAllowingAddressEmbeds("TradingEtherFiDataProviderImpl", ETH_DP_IMPL, address(new EtherFiDataProvider()));
-        requireExactCodeMatch("TradingSafeLiquidDepositModule", NEW_DEPOSIT_MODULE, address(new TradingSafeLiquidDepositModule(assets, tellers, ETH_DATA_PROVIDER)));
+        requireExactCodeMatch("TradingSafeLiquidDepositModule", NEW_DEPOSIT_MODULE, address(new TradingSafeLiquidDepositModule(ETH_DATA_PROVIDER)));
     }
 
     // ═══════════════════════════════ shared ═══════════════════════════════

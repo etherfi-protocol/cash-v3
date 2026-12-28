@@ -3,15 +3,14 @@ pragma solidity 0.8.28;
 
 import { IERC20 } from "@openzeppelin/contracts/interfaces/IERC20.sol";
 import { ERC20 } from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
-import { Pausable } from "@openzeppelin/contracts/utils/Pausable.sol";
 import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 
 import { IEtherFiSafe } from "../interfaces/IEtherFiSafe.sol";
 import { ILayerZeroTeller } from "../interfaces/ILayerZeroTeller.sol";
-import { IRoleRegistry } from "../interfaces/IRoleRegistry.sol";
 import { ITradingSafeFactory } from "../interfaces/ITradingSafeFactory.sol";
 import { ITradingSafeLiquidDepositModule } from "../interfaces/ITradingSafeLiquidDepositModule.sol";
 import { ModuleBase } from "../modules/ModuleBase.sol";
+import { UpgradeableProxy } from "../utils/UpgradeableProxy.sol";
 
 /**
  * @title TradingSafeLiquidDepositModule
@@ -31,7 +30,7 @@ import { ModuleBase } from "../modules/ModuleBase.sol";
  *      is permissionless. Replay protection is the safe nonce; a signed `deadline` stops a stashed
  *      signature from being replayed later.
  */
-contract TradingSafeLiquidDepositModule is ITradingSafeLiquidDepositModule, ModuleBase, Pausable {
+contract TradingSafeLiquidDepositModule is ITradingSafeLiquidDepositModule, ModuleBase, UpgradeableProxy {
     using MessageHashUtils for bytes32;
 
     /// @notice Role allowed to remove Liquid vault routes. Adding a route needs ADMIN_TIMELOCK_ROLE.
@@ -44,11 +43,21 @@ contract TradingSafeLiquidDepositModule is ITradingSafeLiquidDepositModule, Modu
     bytes32 private constant DEPOSIT_SIG = keccak256("TradingSafeLiquidDepositModule.depositToTopUp");
 
     /**
+     * @param _dataProvider EtherFi data provider (resolves the safe factory).
+     * @custom:oz-upgrades-unsafe-allow constructor
+     */
+    constructor(address _dataProvider) ModuleBase(_dataProvider) {
+        _disableInitializers();
+    }
+
+    /**
+     * @notice Sets up the proxy with the role registry and the Liquid vault routes available at deployment.
+     * @param _roleRegistry Address of the role registry contract.
      * @param _liquidAssets Liquid vault share tokens available at deployment.
      * @param _tellers Validated Veda tellers corresponding to `_liquidAssets`.
-     * @param _dataProvider EtherFi data provider (resolves the safe factory and role registry).
      */
-    constructor(address[] memory _liquidAssets, address[] memory _tellers, address _dataProvider) ModuleBase(_dataProvider) {
+    function initialize(address _roleRegistry, address[] memory _liquidAssets, address[] memory _tellers) external initializer {
+        __UpgradeableProxy_init(_roleRegistry);
         _setLiquidAssets(_liquidAssets, _tellers);
     }
 
@@ -150,13 +159,13 @@ contract TradingSafeLiquidDepositModule is ITradingSafeLiquidDepositModule, Modu
     /// @dev A new route sends owners' assets to an external vault, so adding one goes through the operating
     ///      timelock. Removing a route stays with TRADING_SAFE_LIQUID_DEPOSIT_MODULE_ADMIN and has no delay.
     function addLiquidAssets(address[] calldata liquidAssets, address[] calldata tellers) external {
-        _roleRegistry().onlyAdminTimelock(msg.sender);
+        roleRegistry().onlyAdminTimelock(msg.sender);
         _setLiquidAssets(liquidAssets, tellers);
     }
 
     /// @inheritdoc ITradingSafeLiquidDepositModule
     function removeLiquidAssets(address[] calldata liquidAssets) external {
-        if (!_roleRegistry().hasRole(TRADING_SAFE_LIQUID_DEPOSIT_MODULE_ADMIN, msg.sender)) {
+        if (!roleRegistry().hasRole(TRADING_SAFE_LIQUID_DEPOSIT_MODULE_ADMIN, msg.sender)) {
             revert Unauthorized();
         }
         uint256 len = liquidAssets.length;
@@ -191,21 +200,5 @@ contract TradingSafeLiquidDepositModule is ITradingSafeLiquidDepositModule, Modu
         }
 
         emit LiquidAssetsAdded(liquidAssets, tellers);
-    }
-
-    /// @notice Pause new deposits. PAUSER role only.
-    function pause() external {
-        _roleRegistry().onlyPauser(msg.sender);
-        _pause();
-    }
-
-    /// @notice Unpause deposits. UNPAUSER role only.
-    function unpause() external {
-        _roleRegistry().onlyUnpauser(msg.sender);
-        _unpause();
-    }
-
-    function _roleRegistry() internal view returns (IRoleRegistry) {
-        return IRoleRegistry(etherFiDataProvider.roleRegistry());
     }
 }

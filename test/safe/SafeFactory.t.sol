@@ -59,7 +59,7 @@ contract SafeFactoryTest is SafeTestSetup {
     }
 
     function test_deployEtherFiSafe_reverts_whenPaused() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         safeFactory.pause();
 
         vm.startPrank(owner);

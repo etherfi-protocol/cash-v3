@@ -11,6 +11,8 @@ import { ModuleBase } from "../../../../src/modules/ModuleBase.sol";
 import { RoleRegistry } from "../../../../src/role-registry/RoleRegistry.sol";
 import { MockERC20 } from "../../../../src/mocks/MockERC20.sol";
 import { LZEndpointMock } from "../../../mocks/LZEndpointMock.sol";
+import { UUPSProxy } from "../../../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../../../src/interfaces/IEtherFiDataProvider.sol";
 
 /// @dev Helper that calls `recover` from a non-payable context so we can prove `_payNative`'s
 ///      refund branch reverts when the caller cannot accept ETH.
@@ -56,7 +58,7 @@ contract AssetRecoveryModuleTest is SafeTestSetup {
 
         lzEndpoint = new LZEndpointMock();
 
-        module = new AssetRecoveryModule(address(dataProvider), address(lzEndpoint), owner);
+        module = AssetRecoveryModule(address(new UUPSProxy(address(new AssetRecoveryModule(address(dataProvider), address(lzEndpoint))), abi.encodeCall(AssetRecoveryModule.initialize, (owner, address(IEtherFiDataProvider(address(dataProvider)).roleRegistry()))))));
 
         module.setPeer(ARB_EID, bytes32(uint256(uint160(dispatcher))));
 
@@ -197,7 +199,7 @@ contract AssetRecoveryModuleTest is SafeTestSetup {
     }
 
     function test_recover_revertsWhenPaused() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         module.pause();
 
         (address[] memory signers, bytes[] memory sigs) = _signRecover(address(token), makeAddr("recipient"), ARB_EID);
@@ -211,7 +213,7 @@ contract AssetRecoveryModuleTest is SafeTestSetup {
     function test_pause_onlyPauser() public {
         vm.prank(makeAddr("random"));
         // Pinned to RoleRegistry.OnlyPauser via `_roleRegistry().onlyPauser(msg.sender)`.
-        vm.expectRevert(RoleRegistry.OnlyPauser.selector);
+        vm.expectRevert(RoleRegistry.OnlyPauseAdmin.selector);
         module.pause();
     }
 

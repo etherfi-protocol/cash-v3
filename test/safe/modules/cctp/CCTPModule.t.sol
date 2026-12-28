@@ -14,6 +14,9 @@ import { WithdrawalRequest } from "../../../../src/interfaces/ICashModule.sol";
 import { EtherFiSafeErrors } from "../../../../src/safe/EtherFiSafeErrors.sol";
 import { RoleRegistry } from "../../../../src/role-registry/RoleRegistry.sol";
 import { CashVerificationLib } from "../../../../src/libraries/CashVerificationLib.sol";
+import { UUPSProxy } from "../../../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../../../src/interfaces/IEtherFiDataProvider.sol";
+import { UpgradeableProxy } from "../../../../src/utils/UpgradeableProxy.sol";
 
 /// @dev Mock TokenMessenger + Minter. Default burn cap = uint256.max.
 contract MockTokenMessenger is ICCTPTokenMessenger, ICCTPTokenMinter {
@@ -84,7 +87,7 @@ contract CCTPModuleTest is SafeTestSetup {
         CCTPModule.AssetConfig[] memory cfgs = new CCTPModule.AssetConfig[](1);
         cfgs[0] = CCTPModule.AssetConfig({ tokenMessenger: address(messenger), maxFeeBps: cfgMaxFeeBps, providerFeeBps: 0 });
 
-        cctpModule = new CCTPModule(assets, cfgs, address(dataProvider));
+        cctpModule = CCTPModule(address(new UUPSProxy(address(new CCTPModule(address(dataProvider))), abi.encodeCall(CCTPModule.initialize, (address(IEtherFiDataProvider(address(dataProvider)).roleRegistry()), assets, cfgs)))));
 
         address[] memory modules = new address[](1);
         modules[0] = address(cctpModule);
@@ -856,7 +859,7 @@ contract CCTPModuleTest is SafeTestSetup {
     }
 
     function test_cancelBridgeByCashModule_nonCashModuleReverts() public {
-        vm.expectRevert(CCTPModule.Unauthorized.selector);
+        vm.expectRevert(UpgradeableProxy.Unauthorized.selector);
         cctpModule.cancelBridgeByCashModule(address(safe));
     }
 }

@@ -315,7 +315,7 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
         tellers[2] = cc.liquidUsdTeller;
         tellers[3] = cc.ebtcTeller;
 
-        address local = address(new EtherFiLiquidModule(assets, tellers, dataProviderProxy, cc.weth));
+        address local = address(new EtherFiLiquidModule(dataProviderProxy, cc.weth));
         _verify("EtherFiLiquidModule", etherFiLiquidModule, local);
     }
 
@@ -326,7 +326,7 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
         address[] memory tellers = new address[](1);
         tellers[0] = cc.sethfiTeller;
 
-        address local = address(new EtherFiLiquidModuleWithReferrer(assets, tellers, dataProviderProxy, cc.weth));
+        address local = address(new EtherFiLiquidModuleWithReferrer(dataProviderProxy, cc.weth));
         _verify("EtherFiLiquidModuleWithReferrer", etherFiLiquidModuleWithReferrer, local);
     }
 
@@ -339,7 +339,7 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
         configs[0] = StargateModule.AssetConfig({ isOFT: false, pool: cc.stargateUsdcPool });
         configs[1] = StargateModule.AssetConfig({ isOFT: true, pool: cc.weETH });
 
-        address local = address(new StargateModule(assets, configs, dataProviderProxy));
+        address local = address(new StargateModule(dataProviderProxy));
         _verify("StargateModule", stargateModule, local);
     }
 
@@ -386,7 +386,7 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
 
     function test_verifyBytecode_BeHYPEStakeModule() public {
         BeHYPEStakeModule live = BeHYPEStakeModule(_cash("BeHYPEStakeModule"));
-        address local = address(new BeHYPEStakeModule(dataProviderProxy, address(live.staker()), live.whype(), live.beHYPE(), live.getRefundGasLimit()));
+        address local = address(new BeHYPEStakeModule(dataProviderProxy, address(live.staker()), live.whype(), live.beHYPE()));
         _verify("BeHYPEStakeModule", _cash("BeHYPEStakeModule"), local);
     }
 
@@ -412,7 +412,7 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
             redemptions[j] = redemption;
             ++j;
         }
-        address local = address(new MidasModule(dataProviderProxy, tokens, deposits, redemptions));
+        address local = address(new MidasModule(dataProviderProxy));
         _verify("MidasModule", _cash("MidasModule"), local);
     }
 
@@ -428,13 +428,13 @@ contract VerifyOPMainnetBytecode is TradingStackBytecode, RoleRegateProdConfig {
         assets[0] = cc.usdc;
         CCTPModule.AssetConfig[] memory configs = new CCTPModule.AssetConfig[](1);
         configs[0] = live.getAssetConfig(cc.usdc);
-        address local = address(new CCTPModule(assets, configs, dataProviderProxy));
+        address local = address(new CCTPModule(dataProviderProxy));
         _verify("CCTPModule", address(live), local);
     }
 
     function test_verifyBytecode_AssetRecoveryModule() public {
         AssetRecoveryModule live = AssetRecoveryModule(_cash("AssetRecoveryModule"));
-        address local = address(new AssetRecoveryModule(dataProviderProxy, address(live.endpoint()), live.owner()));
+        address local = address(new AssetRecoveryModule(dataProviderProxy, address(live.endpoint())));
         _verify("AssetRecoveryModule", address(live), local);
     }
 

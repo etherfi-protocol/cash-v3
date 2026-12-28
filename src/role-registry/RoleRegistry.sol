@@ -21,16 +21,23 @@ contract RoleRegistry is Ownable, UUPSUpgradeable, EnumerableRoles {
     IEtherFiDataProvider public immutable etherFiDataProvider;
 
     /**
-     * @notice Role identifier for pausing operations
-     * @dev Used for emergency protocol pause functionality
+     * @notice Legacy role identifier for pausing operations
+     * @dev Holds no power on contracts that expose pauseUntil. Implementations from before
+     *      pauseUntil still check it through onlyPauser
      */
     bytes32 public constant PAUSER = keccak256("PAUSER");
 
     /**
-     * @notice Role identifier for unpausing operations
-     * @dev Used to resume protocol operations after a pause
+     * @notice Role identifier for timed pauses
+     * @dev Holders can call pauseUntil, which lifts on its own. They cannot pause indefinitely or unpause
      */
-    bytes32 public constant UNPAUSER = keccak256("UNPAUSER");
+    bytes32 public constant TIMED_PAUSER = keccak256("TIMED_PAUSER");
+
+    /**
+     * @notice Role identifier for indefinite pauses and for unpausing
+     * @dev Holders can call pause() and unpause(). unpause() lifts both an indefinite and a timed pause
+     */
+    bytes32 public constant PAUSE_ADMIN = keccak256("PAUSE_ADMIN");
 
     /**
      * @notice Role identifier for the fast admin multisig
@@ -62,9 +69,14 @@ contract RoleRegistry is Ownable, UUPSUpgradeable, EnumerableRoles {
     error OnlyPauser();
 
     /**
-     * @notice Thrown when an account without unpauser role attempts to unpause operations
+     * @notice Thrown when an account without the timed pauser role attempts a timed pause
      */
-    error OnlyUnpauser();
+    error OnlyTimedPauser();
+
+    /**
+     * @notice Thrown when an account without the pause admin role attempts to pause indefinitely or unpause
+     */
+    error OnlyPauseAdmin();
 
     /**
      * @notice Thrown when an account without the admin role attempts an admin operation
@@ -282,13 +294,33 @@ contract RoleRegistry is Ownable, UUPSUpgradeable, EnumerableRoles {
     }
 
     /**
-     * @notice Verifies if an account has unpauser privileges
-     * @dev Reverts if the account does not have the UNPAUSER role
-     * @param account The address to check for unpauser role
-     * @custom:throws OnlyUnpauser if the account does not have the UNPAUSER role
+     * @notice Verifies if an account can set a timed pause
+     * @dev Reverts if the account does not have the TIMED_PAUSER role
+     * @param account The address to check for the timed pauser role
+     * @custom:throws OnlyTimedPauser if the account does not have the TIMED_PAUSER role
+     */
+    function onlyTimedPauser(address account) external view {
+        if (!hasRole(TIMED_PAUSER, account)) revert OnlyTimedPauser();
+    }
+
+    /**
+     * @notice Verifies if an account can pause indefinitely and unpause
+     * @dev Reverts if the account does not have the PAUSE_ADMIN role
+     * @param account The address to check for the pause admin role
+     * @custom:throws OnlyPauseAdmin if the account does not have the PAUSE_ADMIN role
+     */
+    function onlyPauseAdmin(address account) external view {
+        if (!hasRole(PAUSE_ADMIN, account)) revert OnlyPauseAdmin();
+    }
+
+    /**
+     * @notice Verifies if an account can unpause an implementation from before pauseUntil
+     * @dev Those implementations call this from unpause(). It checks PAUSE_ADMIN, the role that replaced UNPAUSER
+     * @param account The address to check for the pause admin role
+     * @custom:throws OnlyPauseAdmin if the account does not have the PAUSE_ADMIN role
      */
     function onlyUnpauser(address account) external view {
-        if (!hasRole(UNPAUSER, account)) revert OnlyUnpauser();
+        if (!hasRole(PAUSE_ADMIN, account)) revert OnlyPauseAdmin();
     }
 
     /**

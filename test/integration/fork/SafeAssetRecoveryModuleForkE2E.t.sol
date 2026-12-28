@@ -12,6 +12,8 @@ import { EtherFiDataProvider } from "../../../src/data-provider/EtherFiDataProvi
 import { EtherFiSafe } from "../../../src/safe/EtherFiSafe.sol";
 import { EtherFiSafeFactory } from "../../../src/safe/EtherFiSafeFactory.sol";
 import { MockERC20 } from "../../../src/mocks/MockERC20.sol";
+import { UUPSProxy } from "../../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../../src/interfaces/IEtherFiDataProvider.sol";
 
 /**
  * @notice End-to-end recovery against the **production** Optimism deployment, forked from OP mainnet.
@@ -77,7 +79,7 @@ contract SafeAssetRecoveryModuleForkE2E is Test {
         token.mint(address(safe), amount);
 
         // 1. Deploy the module against the prod DataProvider.
-        module = new SafeAssetRecoveryModule(DATA_PROVIDER);
+        module = SafeAssetRecoveryModule(address(new UUPSProxy(address(new SafeAssetRecoveryModule(DATA_PROVIDER)), abi.encodeCall(SafeAssetRecoveryModule.initialize, (address(IEtherFiDataProvider(DATA_PROVIDER).roleRegistry()))))));
 
         // 2. Whitelist it in the prod DataProvider (grant ourselves the admin role via the RR owner;
         //    on prod this single call is the operating-safe 3CP).

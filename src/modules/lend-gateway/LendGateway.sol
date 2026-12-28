@@ -74,8 +74,8 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
     uint256 internal constant RAY = 1e27;
     /// @notice Aave's minimum executable health factor
     uint256 internal constant MIN_HEALTH_FACTOR = 1e18;
-    /// @notice RoleRegistry pauser role, allowed to revoke a driver with no delay
-    bytes32 internal constant PAUSER_ROLE = keccak256("PAUSER");
+    /// @notice RoleRegistry timed pauser role, allowed to revoke a driver with no delay
+    bytes32 internal constant TIMED_PAUSER_ROLE = keccak256("TIMED_PAUSER");
 
     /// @custom:storage-location erc7201:etherfi.storage.LendGateway
     struct LendGatewayStorage {
@@ -194,10 +194,11 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
      * @notice Registers or updates the reserveId for an asset, validated against the Spoke
      * @dev Re-registering the same reserve is a no-op. Moving to another reserve requires the old reserve to
      *      have zero aggregate supply and debt so existing positions cannot disappear from gateway accounting.
+     *      Only callable by ADMIN_TIMELOCK_ROLE: a wrong mapping sends supplies and borrows to the wrong market.
      * @param asset The underlying asset
      * @param reserveId The Aave reserveId for the asset
      */
-    function setReserveId(address asset, uint256 reserveId) external onlyAdmin {
+    function setReserveId(address asset, uint256 reserveId) external onlyAdminTimelock {
         LendGatewayStorage storage $ = _getLendGatewayStorage();
         bool registered = $.assets.contains(asset);
         uint256 currentReserveId = $.reserveId[asset];
@@ -252,8 +253,8 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
         if (value != 0 && (value < 1e18 || value > 2e18)) revert InvalidMinHealthFactor();
         LendGatewayStorage storage $ = _getLendGatewayStorage();
         uint256 current = $.minHealthFactor;
-        if (current != 0 && (value == 0 || value < current)) roleRegistry().onlyAdminTimelock(msg.sender);
-        else roleRegistry().onlyAdmin(msg.sender);
+        if (current != 0 && (value == 0 || value < current)) _requireAdminTimelock();
+        else _requireAdmin();
         $.minHealthFactor = value;
         emit MinHealthFactorSet(value);
     }
@@ -262,12 +263,12 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
      * @notice Authorizes or de-authorizes a driver (beyond the always-authorized CashModule)
      * @dev Authorizing a driver lets it supply, withdraw and borrow on every safe that has not opted out, so it
      *      needs the RoleRegistry owner (the upgrade timelock), the same bar as adding a default module. Revoking
-     *      is safety-increasing, so ADMIN_TIMELOCK_ROLE, ADMIN_ROLE and PAUSER can also do it with no delay.
+     *      is safety-increasing, so ADMIN_TIMELOCK_ROLE, ADMIN_ROLE and TIMED_PAUSER can also do it with no delay.
      * @param driver The driver contract (e.g. an auto-supply or migration module)
      * @param authorized True to authorize, false to revoke
      * @custom:throws OnlyRoleRegistryOwner if authorizing and the caller is not the RoleRegistry owner
      * @custom:throws OnlyAdminTimelock if revoking and the caller is none of the owner, ADMIN_TIMELOCK_ROLE,
-     *                ADMIN_ROLE or PAUSER
+     *                ADMIN_ROLE or TIMED_PAUSER
      * @custom:throws ZeroAddress if driver is the zero address
      */
     function setDriver(address driver, bool authorized) external {
@@ -275,8 +276,8 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
         bool isOwner = registry.owner() == msg.sender;
         if (authorized) {
             if (!isOwner) revert OnlyRoleRegistryOwner();
-        } else if (!isOwner && !registry.hasRole(registry.ADMIN_ROLE(), msg.sender) && !registry.hasRole(PAUSER_ROLE, msg.sender)) {
-            registry.onlyAdminTimelock(msg.sender);
+        } else if (!isOwner && !registry.hasRole(registry.ADMIN_ROLE(), msg.sender) && !registry.hasRole(TIMED_PAUSER_ROLE, msg.sender)) {
+            _requireAdminTimelock();
         }
         if (driver == address(0)) revert ZeroAddress();
         _getLendGatewayStorage().isDriver[driver] = authorized;

@@ -102,8 +102,8 @@ contract TopUpFactoryTest is Test, Constants {
         nttAdapter = new NTTAdapter();
         address roleRegistryImpl = address(new RoleRegistry(dataProvider));
         roleRegistry = RoleRegistry(address(new UUPSProxy(roleRegistryImpl, abi.encodeWithSelector(RoleRegistry.initialize.selector, owner))));
-        roleRegistry.grantRole(roleRegistry.PAUSER(), pauser);
-        roleRegistry.grantRole(roleRegistry.UNPAUSER(), unpauser);
+        roleRegistry.grantRole(roleRegistry.TIMED_PAUSER(), pauser);
+        roleRegistry.grantRole(roleRegistry.PAUSE_ADMIN(), unpauser);
         roleRegistry.grantRole(keccak256("ADMIN_TIMELOCK_ROLE"), owner);
         roleRegistry.grantRole(keccak256("ADMIN_ROLE"), owner);
 
@@ -906,7 +906,7 @@ contract TopUpFactoryTest is Test, Constants {
         deal(token, address(factory), amount);
         (, uint256 fee) = factory.getBridgeFee(token, amount, DEST_CHAIN_ID);
 
-        vm.prank(pauser);
+        vm.prank(unpauser);
         factory.pause();
 
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
@@ -915,7 +915,7 @@ contract TopUpFactoryTest is Test, Constants {
 
     /// @dev Test pausing functionality
     function test_pause_succeeds() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         factory.pause();
 
         // Try to bridge tokens while paused
@@ -924,7 +924,7 @@ contract TopUpFactoryTest is Test, Constants {
     }
 
     function test_unpause_succeeds() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         factory.pause();
         vm.prank(unpauser);
         factory.unpause();
@@ -934,16 +934,16 @@ contract TopUpFactoryTest is Test, Constants {
 
     function test_pause_reverts_whenCalledByNonPauser() public {
         vm.prank(user);
-        vm.expectRevert(RoleRegistry.OnlyPauser.selector);
+        vm.expectRevert(RoleRegistry.OnlyPauseAdmin.selector);
         factory.pause();
     }
 
     function test_unpause_reverts_whenCalledByNonUnpauser() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         factory.pause();
 
         vm.prank(user);
-        vm.expectRevert(RoleRegistry.OnlyUnpauser.selector);
+        vm.expectRevert(RoleRegistry.OnlyPauseAdmin.selector);
         factory.unpause();
     }
 

@@ -15,9 +15,23 @@ interface IRoleRegistry {
     function onlyPauser(address account) external view;
 
     /**
-     * @notice Verifies if an account has unpauser privileges
-     * @param account The address to check for unpauser role
-     * @custom:throws Reverts if account is not an authorized unpauser
+     * @notice Verifies if an account can set a timed pause
+     * @param account The address to check for the timed pauser role
+     * @custom:throws Reverts if account does not have the TIMED_PAUSER role
+     */
+    function onlyTimedPauser(address account) external view;
+
+    /**
+     * @notice Verifies if an account can pause indefinitely and unpause
+     * @param account The address to check for the pause admin role
+     * @custom:throws Reverts if account does not have the PAUSE_ADMIN role
+     */
+    function onlyPauseAdmin(address account) external view;
+
+    /**
+     * @notice Verifies if an account can unpause an implementation from before pauseUntil
+     * @param account The address to check for the pause admin role
+     * @custom:throws Reverts if account does not have the PAUSE_ADMIN role
      */
     function onlyUnpauser(address account) external view;
 

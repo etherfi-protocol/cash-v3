@@ -4,7 +4,6 @@ pragma solidity ^0.8.28;
 import { ERC20 } from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 import { SafeCast } from "@openzeppelin/contracts/utils/math/SafeCast.sol";
-import { ReentrancyGuardTransient } from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 
 import { IBoringOnChainQueue } from "../../interfaces/IBoringOnChainQueue.sol";
 import { IEtherFiSafe } from "../../interfaces/IEtherFiSafe.sol";
@@ -13,6 +12,7 @@ import { IWETH } from "../../interfaces/IWETH.sol";
 import { ILayerZeroTeller } from "../../interfaces/ILayerZeroTeller.sol";
 import { IRoleRegistry } from "../../interfaces/IRoleRegistry.sol";
 import { ModuleBase } from "../ModuleBase.sol";
+import { UpgradeableProxy } from "../../utils/UpgradeableProxy.sol";
 import { ModuleCheckBalance } from "../ModuleCheckBalance.sol";
 import { ModuleLendGatewaySandwich } from "../ModuleLendGatewaySandwich.sol";
 import { IBridgeModule } from "../../interfaces/IBridgeModule.sol";
@@ -27,7 +27,7 @@ import { IBridgeModule } from "../../interfaces/IBridgeModule.sol";
  *      moved asset from the safe's Aave position first, and re-supply a deposit's receipt token when the
  *      gateway lists it as a reserve (a queued withdrawal's output arrives async and stays loose).
  */
-contract EtherFiLiquidModule is ModuleBase, ModuleCheckBalance, ReentrancyGuardTransient, IBridgeModule, ModuleLendGatewaySandwich {
+contract EtherFiLiquidModule is ModuleBase, ModuleCheckBalance, UpgradeableProxy, IBridgeModule, ModuleLendGatewaySandwich {
     using MessageHashUtils for bytes32;
     using SafeCast for uint256;
 
@@ -103,8 +103,6 @@ contract EtherFiLiquidModule is ModuleBase, ModuleCheckBalance, ReentrancyGuardT
     /// @notice Thrown when the asset is not configured to accept deposits in the teller
     error AssetNotSupportedForDeposit();
     
-    /// @notice Thrown when a caller lacks the proper authorization for an operation
-    error Unauthorized();
     
     /// @notice Thrown when the teller configuration does not match the expected liquid asset
     error InvalidConfiguration();
@@ -137,21 +135,31 @@ contract EtherFiLiquidModule is ModuleBase, ModuleCheckBalance, ReentrancyGuardT
     error CannotFindMatchingWithdrawalForSafe();
 
     /**
-     * @notice Contract constructor
-     * @param _assets Addresses of the supported liquid assets
-     * @param _tellers Addresses of the Teller contracts for the liquid assets
+     * @notice Sets the immutable references on the implementation
      * @param _etherFiDataProvider Address of the EtherFiDataProvider contract
      * @param _weth Address of the wrapped ETH contract
-     * @dev Initializes the contract with supported liquid assets and their corresponding tellers
+     * @custom:throws InvalidInput If any provided address is zero
+     */
+    constructor(address _etherFiDataProvider, address _weth) ModuleBase(_etherFiDataProvider) ModuleCheckBalance(_etherFiDataProvider) {
+        if (_etherFiDataProvider == address(0) || _weth == address(0)) revert InvalidInput();
+        weth = _weth;
+        _disableInitializers();
+    }
+
+    /**
+     * @notice Sets up the proxy with the role registry and the supported liquid assets and their tellers
+     * @param _roleRegistry Address of the role registry contract
+     * @param _assets Addresses of the supported liquid assets
+     * @param _tellers Addresses of the Teller contracts for the liquid assets
      * @custom:throws ArrayLengthMismatch If the lengths of arrays mismatch
      * @custom:throws InvalidInput If any provided address is zero
      */
-    constructor(address[] memory _assets, address[] memory _tellers, address _etherFiDataProvider, address _weth) ModuleBase(_etherFiDataProvider) ModuleCheckBalance(_etherFiDataProvider) {
+    function initialize(address _roleRegistry, address[] memory _assets, address[] memory _tellers) external initializer {
+        __UpgradeableProxy_init(_roleRegistry);
+
         uint256 len = _assets.length;
         if (len != _tellers.length) revert ArrayLengthMismatch();
-        if (_etherFiDataProvider == address(0) || _weth == address(0)) revert InvalidInput();
 
-        weth = _weth;
         for (uint256 i = 0; i < len; ) {
             if (_assets[i] == address(0) || _tellers[i] == address(0)) revert InvalidInput();
             if (address(ILayerZeroTeller(_tellers[i]).vault()) != _assets[i]) revert InvalidConfiguration();

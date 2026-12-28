@@ -240,7 +240,7 @@ contract AssetRecoveryDispatcherTest is Test {
     }
 
     function test_pause_blocksLzReceive() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         dispatcher.pause();
 
         TopUpV2 topup = new TopUpV2(weth, address(dispatcher));
@@ -255,16 +255,16 @@ contract AssetRecoveryDispatcherTest is Test {
 
     function test_pause_onlyPauser() public {
         vm.prank(makeAddr("random"));
-        vm.expectRevert(RoleRegistryMock.NotPauser.selector);
+        vm.expectRevert(RoleRegistryMock.NotPauseAdmin.selector);
         dispatcher.pause();
     }
 
     function test_unpause_onlyUnpauser() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         dispatcher.pause();
 
         vm.prank(makeAddr("random"));
-        vm.expectRevert(RoleRegistryMock.NotUnpauser.selector);
+        vm.expectRevert(RoleRegistryMock.NotPauseAdmin.selector);
         dispatcher.unpause();
 
         vm.prank(unpauser);

@@ -102,7 +102,7 @@ contract StockWrapModuleTest is CashGatewayTestSetup {
     /// Pause blocks wraps.
     function test_wrap_reverts_whenPaused() public {
         raw.mint(address(safe), AMOUNT);
-        vm.prank(pauser);
+        vm.prank(unpauser);
         module.pause();
 
         vm.prank(keeper);

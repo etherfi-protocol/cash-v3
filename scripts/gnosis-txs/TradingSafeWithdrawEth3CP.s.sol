@@ -61,7 +61,7 @@ contract TradingSafeWithdrawEth3CP is TradingAccountGnosisHelpers, Utils, Tradin
         require(registry.owner() == C.OPERATING_SAFE, "OperatingSafe does not own the RoleRegistry");
 
         bytes32 pauser = registry.PAUSER();
-        bytes32 unpauser = registry.UNPAUSER();
+        bytes32 unpauser = keccak256("UNPAUSER");
         require(pauser == keccak256("PAUSER") && unpauser == keccak256("UNPAUSER"), "unexpected role hashes");
 
         address[] memory modules = new address[](1);

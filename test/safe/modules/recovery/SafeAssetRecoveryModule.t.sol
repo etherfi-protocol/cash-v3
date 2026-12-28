@@ -10,6 +10,8 @@ import { ModuleBase } from "../../../../src/modules/ModuleBase.sol";
 import { RoleRegistry } from "../../../../src/role-registry/RoleRegistry.sol";
 import { EtherFiSafeErrors } from "../../../../src/safe/EtherFiSafe.sol";
 import { MockERC20 } from "../../../../src/mocks/MockERC20.sol";
+import { UUPSProxy } from "../../../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../../../src/interfaces/IEtherFiDataProvider.sol";
 
 /// @dev ERC20 that returns `false` from transfer without moving funds — exercises the post-transfer
 ///      balance assertion in `recover`.
@@ -47,7 +49,7 @@ contract SafeAssetRecoveryModuleTest is SafeTestSetup {
         safeAddr = address(safe);
 
         vm.startPrank(owner);
-        module = new SafeAssetRecoveryModule(address(dataProvider));
+        module = SafeAssetRecoveryModule(address(new UUPSProxy(address(new SafeAssetRecoveryModule(address(dataProvider))), abi.encodeCall(SafeAssetRecoveryModule.initialize, (address(IEtherFiDataProvider(address(dataProvider)).roleRegistry()))))));
 
         address[] memory modules = new address[](1);
         modules[0] = address(module);
@@ -184,7 +186,7 @@ contract SafeAssetRecoveryModuleTest is SafeTestSetup {
     }
 
     function test_recover_revertsWhenPaused() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         module.pause();
 
         token.mint(safeAddr, 1e18);
@@ -195,13 +197,13 @@ contract SafeAssetRecoveryModuleTest is SafeTestSetup {
 
     function test_pause_onlyPauser() public {
         vm.prank(makeAddr("random"));
-        vm.expectRevert(RoleRegistry.OnlyPauser.selector);
+        vm.expectRevert(RoleRegistry.OnlyPauseAdmin.selector);
         module.pause();
     }
 
     function test_recover_revertsIfModuleNotEnabledOnSafe() public {
         // A second module: whitelisted on the data provider but NOT enabled on the safe.
-        SafeAssetRecoveryModule module2 = new SafeAssetRecoveryModule(address(dataProvider));
+        SafeAssetRecoveryModule module2 = SafeAssetRecoveryModule(address(new UUPSProxy(address(new SafeAssetRecoveryModule(address(dataProvider))), abi.encodeCall(SafeAssetRecoveryModule.initialize, (address(roleRegistry))))));
         address[] memory mods = new address[](1);
         mods[0] = address(module2);
         bool[] memory wl = new bool[](1);

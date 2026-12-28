@@ -78,7 +78,7 @@ contract VerifyStargateTaxiBytecode is EtherFiDeployerHelper, ContractCodeChecke
 
         require(module == _predictAddress(MODULE_SALT), "unexpected StargateModule address");
         (address[] memory assets, StargateModule.AssetConfig[] memory configs) = _moduleConfig();
-        requireExactCodeMatch("StargateModule", module, address(new StargateModule(assets, configs, dataProvider)));
+        requireExactCodeMatch("StargateModule", module, address(new StargateModule(dataProvider)));
         _verifyModuleConfig(module, dataProvider, assets, configs);
 
         _verifyDispatcher(deployments, "SettlementDispatcherReap", "SettlementDispatcherReapImpl", REAP_IMPL_SALT, BinSponsor.Reap, dataProvider);

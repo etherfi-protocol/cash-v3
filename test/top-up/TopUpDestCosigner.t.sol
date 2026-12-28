@@ -30,8 +30,8 @@ contract TopUpDestCosignerTest is Test {
         registry.grantRole(keccak256("TOP_UP_ROLE"), worker);
         registry.grantRole(keccak256("DEPOSITOR_ROLE"), address(this));
         registry.grantRole(registry.ADMIN_TIMELOCK_ROLE(), address(this));
-        registry.grantRole(registry.PAUSER(), address(this));
-        registry.grantRole(registry.UNPAUSER(), address(this));
+        registry.grantRole(registry.TIMED_PAUSER(), address(this));
+        registry.grantRole(registry.PAUSE_ADMIN(), address(this));
         token = new MockERC20("Token", "TKN", 18);
         TopUpDestBeforeCosigner old = TopUpDestBeforeCosigner(payable(address(new UUPSProxy(address(new TopUpDestBeforeCosigner(provider, address(1))), abi.encodeCall(TopUpDestBeforeCosigner.initialize, (address(registry)))))));
         token.approve(address(old), 100 ether);

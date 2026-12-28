@@ -104,7 +104,7 @@ contract TopUpAutoSupplyTest is CashGatewayTestSetup {
 
     /// A failing supply (gateway paused here) never blocks the topup; funds stay loose for the sweep.
     function test_topUp_succeedsWhenSupplyFails() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         gw.pause();
         deal(address(usdc), address(topUpDest), TOP_UP_USDC);
 

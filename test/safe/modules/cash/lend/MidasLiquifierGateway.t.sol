@@ -481,7 +481,7 @@ contract MidasLiquifierGatewayTest is CashGatewayTestSetup {
     function test_pause_blocksRepayAndRedeem() public {
         _buildDebtAndSuppliedMToken(500e6, 1000e18);
         mToken.mint(address(liquifier), 1e18);
-        vm.prank(pauser);
+        vm.prank(unpauser);
         liquifier.pause();
 
         vm.prank(etherFiWallet);

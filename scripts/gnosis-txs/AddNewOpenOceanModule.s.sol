@@ -7,6 +7,8 @@ import { OpenOceanSwapModule } from "../../src/modules/openocean-swap/OpenOceanS
 import { EtherFiDataProvider } from "../../src/data-provider/EtherFiDataProvider.sol";
 import { GnosisHelpers } from "../utils/GnosisHelpers.sol";
 import { Utils } from "../utils/Utils.sol";
+import { UUPSProxy } from "../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../src/interfaces/IEtherFiDataProvider.sol";
 
 contract AddNewOpenOceanModule is GnosisHelpers, Utils {
     address safe = 0xA6cf33124cb342D1c604cAC87986B965F428AAC4;
@@ -28,7 +30,7 @@ contract AddNewOpenOceanModule is GnosisHelpers, Utils {
 
         vm.startBroadcast(deployerPrivateKey);
 
-        openOceanSwapModule = new OpenOceanSwapModule(openOceanSwapRouter, dataProvider);
+        openOceanSwapModule = OpenOceanSwapModule(address(new UUPSProxy(address(new OpenOceanSwapModule(openOceanSwapRouter, dataProvider)), abi.encodeCall(OpenOceanSwapModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry()))))));
 
         address[] memory defaultModules = new address[](1);
         defaultModules[0] = address(openOceanSwapModule);

@@ -10,6 +10,7 @@ import { IAaveWrappedTokenGateway } from "../../interfaces/IAaveWrappedTokenGate
 import { IEtherFiSafe } from "../../interfaces/IEtherFiSafe.sol";
 import { IWETH } from "../../interfaces/IWETH.sol";
 import { ModuleBase } from "../ModuleBase.sol";
+import { UpgradeableProxy } from "../../utils/UpgradeableProxy.sol";
 import { ModuleCheckBalance } from "../ModuleCheckBalance.sol";
 
 /**
@@ -18,7 +19,7 @@ import { ModuleCheckBalance } from "../ModuleCheckBalance.sol";
  * @notice Module for interacting with Aave V3 Protocol from a Safe
  * @dev Extends ModuleBase to provide Aave V3 integration for Safes
  */
-contract AaveV3Module is ModuleBase, ModuleCheckBalance {
+contract AaveV3Module is ModuleBase, ModuleCheckBalance, UpgradeableProxy {
     using MessageHashUtils for bytes32;
 
     /// @notice Aave V3 Pool contract interface for lending/borrowing operations
@@ -74,10 +75,19 @@ contract AaveV3Module is ModuleBase, ModuleCheckBalance {
      * @custom:throws InvalidInput If any provided address is zero
      */
     constructor(address _aavePool, address _aaveIncentivesManager, address _wrappedTokenGateway, address _etherFiDataProvider) ModuleBase(_etherFiDataProvider) ModuleCheckBalance(_etherFiDataProvider) {
+        _disableInitializers();
         if (_aavePool == address(0) || _aaveIncentivesManager == address(0) || _wrappedTokenGateway == address(0)) revert InvalidInput();
         aaveV3Pool = IAavePoolV3(_aavePool);
         aaveIncentivesManager = IAaveV3IncentivesManager(_aaveIncentivesManager);
         aaveWrappedTokenGateway = IAaveWrappedTokenGateway(_wrappedTokenGateway);
+    }
+
+    /**
+     * @notice Sets up the proxy with the role registry that gates upgrades and pause calls
+     * @param _roleRegistry Address of the role registry contract
+     */
+    function initialize(address _roleRegistry) external initializer {
+        __UpgradeableProxy_init(_roleRegistry);
     }
 
     /**

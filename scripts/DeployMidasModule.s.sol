@@ -9,6 +9,8 @@ import { IDebtManager } from "../src/interfaces/IDebtManager.sol";
 import { MidasModule } from "../src/modules/midas/MidasModule.sol";
 import { IAggregatorV3, PriceProvider } from "../src/oracle/PriceProvider.sol";
 import { ChainConfig, Utils } from "./utils/Utils.sol";
+import { UUPSProxy } from "../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../src/interfaces/IEtherFiDataProvider.sol";
 
 contract DeployMidasModule is Utils {
     address midasToken = 0xb7Fb3768CAAC98354EaDF514b48f28F2fE822bF0;
@@ -50,12 +52,7 @@ contract DeployMidasModule is Utils {
         redemptionVaults[0] = redemptionVault;
 
         //deploy Midas module
-        MidasModule midasModule = new MidasModule(
-            dataProvider,
-            midasTokens,
-            depositVaults,
-            redemptionVaults
-        );
+        MidasModule midasModule = MidasModule(address(new UUPSProxy(address(new MidasModule(dataProvider)), abi.encodeCall(MidasModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry()), midasTokens, depositVaults, redemptionVaults)))));
 
         address[] memory defaultModules = new address[](1);
         defaultModules[0] = address(midasModule);

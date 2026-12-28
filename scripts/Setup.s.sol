@@ -123,7 +123,8 @@ contract Setup is Utils {
         hook = EtherFiHook(deployWithCreate3(abi.encodePacked(type(UUPSProxy).creationCode, abi.encode(hookImpl, "")), getSalt(ETHER_FI_HOOK_PROXY)));
         hook.initialize(address(roleRegistry));
 
-        openOceanSwapModule = OpenOceanSwapModule(deployWithCreate3(abi.encodePacked(type(OpenOceanSwapModule).creationCode, abi.encode(openOceanSwapRouter, address(dataProvider))), getSalt(OPEN_OCEAN_SWAP_MODULE)));
+        address openOceanSwapModuleImpl = address(new OpenOceanSwapModule(openOceanSwapRouter, address(dataProvider)));
+        openOceanSwapModule = OpenOceanSwapModule(deployWithCreate3(abi.encodePacked(type(UUPSProxy).creationCode, abi.encode(openOceanSwapModuleImpl, abi.encodeCall(OpenOceanSwapModule.initialize, (address(roleRegistry))))), getSalt(OPEN_OCEAN_SWAP_MODULE)));
 
         safeImpl = EtherFiSafe(payable(deployWithCreate3(abi.encodePacked(type(EtherFiSafe).creationCode, abi.encode(address(dataProvider))), getSalt(ETHER_FI_SAFE_IMPL))));
         address safeFactoryImpl = deployWithCreate3(abi.encodePacked(type(EtherFiSafeFactory).creationCode, ""), getSalt(ETHER_FI_SAFE_FACTORY_IMPL));
@@ -213,8 +214,8 @@ contract Setup is Utils {
     }
 
     function _grantRoles() internal {
-        roleRegistry.grantRole(roleRegistry.PAUSER(), owner);
-        roleRegistry.grantRole(roleRegistry.UNPAUSER(), owner);
+        roleRegistry.grantRole(roleRegistry.TIMED_PAUSER(), owner);
+        roleRegistry.grantRole(roleRegistry.PAUSE_ADMIN(), owner);
         roleRegistry.grantRole(roleRegistry.ADMIN_ROLE(), owner);
         roleRegistry.grantRole(roleRegistry.ADMIN_TIMELOCK_ROLE(), owner);
         roleRegistry.grantRole(DEBT_MANAGER_ADMIN_ROLE, owner);

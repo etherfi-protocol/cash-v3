@@ -9,6 +9,8 @@ import { IDebtManager } from "../src/interfaces/IDebtManager.sol";
 import { FraxModule } from "../src/modules/frax/FraxModule.sol";
 import { IAggregatorV3, PriceProviderV2 as PriceProvider } from "../src/oracle/PriceProviderV2.sol";
 import { Utils } from "./utils/Utils.sol";
+import { UUPSProxy } from "../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../src/interfaces/IEtherFiDataProvider.sol";
 
 contract DeployFraxModule is Utils {
     address fraxusd = 0x80Eede496655FB9047dd39d9f418d5483ED600df;
@@ -36,7 +38,7 @@ contract DeployFraxModule is Utils {
         cashModule = ICashModule(stdJson.readAddress(deployments, string.concat(".", "addresses", ".", "CashModule")));
 
         //deploy frax module
-        FraxModule fraxModule = new FraxModule(dataProvider, fraxusd, custodian, remoteHop);
+        FraxModule fraxModule = FraxModule(address(new UUPSProxy(address(new FraxModule(dataProvider, fraxusd, custodian, remoteHop)), abi.encodeCall(FraxModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry()))))));
 
         address[] memory modules = new address[](1);
         modules[0] = address(fraxModule);

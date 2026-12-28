@@ -124,7 +124,7 @@ contract DeployStargateTaxiOptimism is EtherFiDeployerHelper, GnosisHelpers, Con
 
         (address[] memory assets, StargateModule.AssetConfig[] memory configs) = _moduleConfig();
         vm.startBroadcast(privateKey);
-        module = _create3(MODULE_SALT, type(StargateModule).creationCode, abi.encode(assets, configs, address(dataProvider)));
+        module = _create3(MODULE_SALT, type(StargateModule).creationCode, abi.encode(address(dataProvider)));
         reapImpl = _create3(REAP_IMPL_SALT, type(SettlementDispatcherV2).creationCode, abi.encode(BinSponsor.Reap, address(dataProvider)));
         rainImpl = _create3(RAIN_IMPL_SALT, type(SettlementDispatcherV2).creationCode, abi.encode(BinSponsor.Rain, address(dataProvider)));
         pixImpl = _create3(PIX_IMPL_SALT, type(SettlementDispatcherV2).creationCode, abi.encode(BinSponsor.PIX, address(dataProvider)));
@@ -143,7 +143,7 @@ contract DeployStargateTaxiOptimism is EtherFiDeployerHelper, GnosisHelpers, Con
         require(address(StargateModule(payable(module)).etherFiDataProvider()) == address(dataProvider), "module data provider mismatch");
         _checkModuleConfig(module);
         (address[] memory assets, StargateModule.AssetConfig[] memory configs) = _moduleConfig();
-        requireExactCodeMatch("StargateModule", module, address(new StargateModule(assets, configs, address(dataProvider))));
+        requireExactCodeMatch("StargateModule", module, address(new StargateModule(address(dataProvider))));
         _checkDispatcherImpl(reapImpl, BinSponsor.Reap);
         _checkDispatcherImpl(rainImpl, BinSponsor.Rain);
         _checkDispatcherImpl(pixImpl, BinSponsor.PIX);

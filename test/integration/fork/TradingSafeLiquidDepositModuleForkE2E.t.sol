@@ -13,6 +13,7 @@ import { ITradingSafeLiquidDepositModule } from "../../../src/interfaces/ITradin
 import { TradingSafe } from "../../../src/trading-safe/TradingSafe.sol";
 import { TradingSafeFactory } from "../../../src/trading-safe/TradingSafeFactory.sol";
 import { TradingSafeLiquidDepositModule } from "../../../src/trading-safe/TradingSafeLiquidDepositModule.sol";
+import { UUPSProxy } from "../../../src/UUPSProxy.sol";
 
 interface ITopUpFactoryLike {
     function deployTopUpContract(bytes32 salt) external;
@@ -99,7 +100,7 @@ contract TradingSafeLiquidDepositModuleForkE2E is Test {
         safe = TradingSafe(payable(safeAddr));
         assertEq(factory.getTopUpAddress(safeAddr), topUp, "safe bound to the deployed TopUp");
 
-        module = new TradingSafeLiquidDepositModule(_single(LIQUID_BTC), _single(LIQUID_BTC_TELLER), DATA_PROVIDER);
+        module = TradingSafeLiquidDepositModule(address(new UUPSProxy(address(new TradingSafeLiquidDepositModule(DATA_PROVIDER)), abi.encodeCall(TradingSafeLiquidDepositModule.initialize, (address(roleRegistry), _single(LIQUID_BTC), _single(LIQUID_BTC_TELLER))))));
         address[] memory mods = new address[](1);
         mods[0] = address(module);
         bool[] memory flags = new bool[](1);

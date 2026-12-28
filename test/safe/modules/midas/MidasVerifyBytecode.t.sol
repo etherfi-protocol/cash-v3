@@ -32,7 +32,7 @@ contract MidasVerifyBytecode is ContractCodeChecker, Test {
         address[] memory redemptionVaults = new address[](1);
         redemptionVaults[0] = redemptionVault;
 
-        MidasModule midasModule = new MidasModule(dataProvider, midasTokens, depositVaults, redemptionVaults);
+        MidasModule midasModule = new MidasModule(dataProvider);
 
         console.log("-------------- MidasModule ----------------");
         emit log_named_address("New deploy", address(midasModule));
