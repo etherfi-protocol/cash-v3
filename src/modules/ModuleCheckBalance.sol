@@ -19,8 +19,9 @@ abstract contract ModuleCheckBalance is Constants {
     using SignatureUtils for bytes32;
 
     ICashModule public immutable cashModule;
-    /// @dev Holds the stablecoin-to-wrapper pairs. Separate from ModuleBase's reference so this contract stands alone.
-    IEtherFiDataProvider private immutable _stableWrapperRegistry;
+    /// @dev The EtherFiDataProvider, read for the stablecoin-to-wrapper pairs. Private, so it does not clash with
+    ///      ModuleBase's etherFiDataProvider in a module that inherits both.
+    IEtherFiDataProvider private immutable _dataProvider;
 
     /// @notice Emitted when a module unwraps a safe's stable wrapper to source the stablecoin for an operation
     event StableUnwrapped(address indexed safe, address indexed wrapper, address indexed stablecoin, uint256 amount);
@@ -32,7 +33,7 @@ abstract contract ModuleCheckBalance is Constants {
 
     constructor(address _etherFiDataProvider) {
         cashModule = ICashModule(IEtherFiDataProvider(_etherFiDataProvider).getCashModule());
-        _stableWrapperRegistry = IEtherFiDataProvider(_etherFiDataProvider);
+        _dataProvider = IEtherFiDataProvider(_etherFiDataProvider);
     }
 
     /**
@@ -42,7 +43,7 @@ abstract contract ModuleCheckBalance is Constants {
      */
     function _stableWrapperOf(address asset) internal view returns (address) {
         if (asset == ETH) return address(0);
-        return _stableWrapperRegistry.getStableWrapper(asset);
+        return _dataProvider.getStableWrapper(asset);
     }
 
     /**
