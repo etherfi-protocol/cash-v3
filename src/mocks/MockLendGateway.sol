@@ -92,6 +92,16 @@ contract MockLendGateway is ILendGateway {
         usingAsCollateral[safe][asset] = true;
     }
 
+    function supplyUnmetered(address safe, address asset, uint256 amount) external {
+        lastSupply = Call(safe, asset, amount, address(0));
+        usingAsCollateral[safe][asset] = true;
+    }
+
+    /// @dev The mock has no rate limits
+    function rateLimit(bool, address) external pure returns (uint64, uint64, uint64) {
+        return (0, 0, 0);
+    }
+
     function withdraw(address safe, address asset, uint256 amount, address to) external {
         lastWithdraw = Call(safe, asset, amount, to);
     }

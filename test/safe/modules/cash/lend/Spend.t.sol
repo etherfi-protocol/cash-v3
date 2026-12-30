@@ -612,6 +612,35 @@ contract CashModuleSpendAaveTest is CashGatewayTestSetup {
         assertEq(gw.suppliedOf(address(safe), address(usdc)), 0, "nothing supplied on the reverted spend");
     }
 
+    // ================ rate limits ================
+
+    /// Card spend is never rate limited: with every gateway limit exhausted, a debit spend still withdraws
+    /// and a credit spend still resupplies loose collateral and borrows.
+    function test_spend_succeedsWhileEveryRateLimitIsExhausted() public {
+        _supplyToGateway(address(safe), address(usdc), 100e6);
+        vm.startPrank(owner);
+        gw.setRateLimit(true, address(0), 1);
+        gw.setRateLimit(true, address(usdc), 1);
+        gw.setRateLimit(false, address(0), 1);
+        gw.setRateLimit(false, address(usdc), 1);
+        gw.setRateLimit(false, address(weETH), 1);
+        vm.stopPrank();
+
+        // Debit: sourced from the Aave-supplied balance
+        deal(address(usdc), address(safe), 0);
+        uint256 dispatcherBefore = usdc.balanceOf(address(settlementDispatcherReap));
+        vm.prank(etherFiWallet);
+        cashModule.spend(address(safe), txId, BinSponsor.Reap, _tokens(address(usdc)), _amounts(100e6), _noCashback());
+        assertEq(usdc.balanceOf(address(settlementDispatcherReap)), dispatcherBefore + 100e6, "debit spend settled");
+
+        // Credit: nothing is supplied, so the spend must resupply loose USDC before it can borrow
+        deal(address(usdc), address(safe), 100e6);
+        _enterCreditMode();
+        _creditSpend(keccak256("creditTxId"), 10e6);
+        assertGt(gw.suppliedOf(address(safe), address(usdc)), 0, "resupplied past the exhausted supply limits");
+        assertApproxEqAbs(gw.debtOf(address(safe), address(usdc)), 10e6, 2, "borrowed past the exhausted borrow limits");
+    }
+
     // ================ helpers ================
 
     function _enterCreditMode() internal {

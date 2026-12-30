@@ -749,7 +749,7 @@ library CashLendLib {
 
         for (uint256 i = 0; i < tokens.length; i++) {
             if (supplyAmounts[i] != 0) {
-                gateway.supply(safe, tokens[i], supplyAmounts[i]);
+                gateway.supplyUnmetered(safe, tokens[i], supplyAmounts[i]);
                 $.cashEventEmitter.emitCollateralResupplied(safe, tokens[i], supplyAmounts[i]);
             }
         }

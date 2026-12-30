@@ -35,6 +35,24 @@ interface ILendGateway {
     function supply(address safe, address asset, uint256 amount) external;
 
     /**
+     * @notice Same as supply, but does not count against the supply rate limits
+     * @param safe The safe whose position is credited
+     * @param asset The asset being supplied
+     * @param amount The amount to supply
+     */
+    function supplyUnmetered(address safe, address asset, uint256 amount) external;
+
+    /**
+     * @notice Returns a rate limit's capacity, what is available now, and how fast it refills
+     * @param isBorrow True for a borrow limit, false for a supply limit
+     * @param asset The asset, or the zero address for the market-wide limit
+     * @return capacityUsd The bucket capacity in 6-decimal USD; zero means no limit is set
+     * @return availableUsd The amount that can be borrowed or supplied now, in 6-decimal USD
+     * @return refillRateUsd The refill rate in 6-decimal USD per second
+     */
+    function rateLimit(bool isBorrow, address asset) external view returns (uint64 capacityUsd, uint64 availableUsd, uint64 refillRateUsd);
+
+    /**
      * @notice Withdraws `amount` of `asset` from `safe`'s Aave position to `to`
      * @param safe The safe whose position is debited
      * @param asset The asset being withdrawn
