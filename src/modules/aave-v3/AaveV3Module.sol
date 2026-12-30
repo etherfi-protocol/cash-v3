@@ -208,6 +208,7 @@ contract AaveV3Module is ModuleBase, ModuleCheckBalance {
      */
     function _supply(address safe, address asset, uint256 amount) internal {
         if (amount == 0) revert InvalidInput();        
+        _unwrapStableIfShort(safe, asset, amount);
         _checkAmountAvailable(safe, asset, amount);
 
         address[] memory to;
@@ -332,6 +333,7 @@ contract AaveV3Module is ModuleBase, ModuleCheckBalance {
         }
         if (amount == 0) revert InvalidInput();
 
+        _unwrapStableIfShort(safe, asset, amount);
         _checkAmountAvailable(safe, asset, amount);
 
         address[] memory to;

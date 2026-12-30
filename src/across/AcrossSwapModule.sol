@@ -328,7 +328,8 @@ contract AcrossSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySa
         _emitSwapRequested(safe, swapId, order);
 
         if (hasWithdrawalHold) {
-            cashModule.requestWithdrawalByModule(safe, order.srcToken, order.srcAmount);
+            // The hold reserves what the safe holds: the stable wrapper when the source token has one
+            cashModule.requestWithdrawalByModule(safe, _solvencyHoldAsset(order.srcToken), order.srcAmount);
         } else {
             executeSwap(safe);
         }

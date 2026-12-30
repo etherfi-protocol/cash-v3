@@ -6,6 +6,7 @@ import { EnumerableSetLib } from "solady/utils/EnumerableSetLib.sol";
 import { IEtherFiSafeFactory } from "../interfaces/IEtherFiSafeFactory.sol";
 import { IPriceProvider } from "../interfaces/IPriceProvider.sol";
 import { IRoleRegistry } from "../interfaces/IRoleRegistry.sol";
+import { IStableVault } from "../interfaces/IStableVault.sol";
 import { ArrayDeDupLib } from "../libraries/ArrayDeDupLib.sol";
 import { UpgradeableProxy } from "../utils/UpgradeableProxy.sol";
 
@@ -43,6 +44,10 @@ contract EtherFiDataProvider is UpgradeableProxy {
         EnumerableSetLib.AddressSet defaultModules;
         /// @notice Address of the refund wallet
         address refundWallet;
+        /// @notice The StableVault wrapper each supported stablecoin is held in
+        mapping(address stablecoin => address wrapper) stableWrappers;
+        /// @notice The stablecoin each StableVault wrapper unwraps to
+        mapping(address wrapper => address stablecoin) stableUnderlyings;
     }
 
     // keccak256(abi.encode(uint256(keccak256("etherfi.storage.EtherFiDataProvider")) - 1)) & ~bytes32(uint256(0xff))
@@ -87,6 +92,8 @@ contract EtherFiDataProvider is UpgradeableProxy {
     error InvalidCashLens();
     /// @notice Throws when trying to reinit the modules
     error ModulesAlreadySetup();
+    /// @notice Thrown when a wrapper does not wrap the stablecoin it is paired with, or a token is used on both sides
+    error InvalidStableWrapper();
 
     /// @notice Emitted when modules are configured or their whitelist status changes
     /// @param modules Array of module addresses that were configured
@@ -150,6 +157,11 @@ contract EtherFiDataProvider is UpgradeableProxy {
     /// @param oldPeriod Old recovery delay period in seconds
     /// @param newPeriod New recovery delay period in seconds
     event RecoveryDelayPeriodUpdated(uint256 oldPeriod, uint256 newPeriod);
+
+    /// @notice Emitted when a stablecoin's wrapper is set or removed
+    /// @param stablecoin The stablecoin
+    /// @param wrapper Its StableVault wrapper, zero when the pair is removed
+    event StableWrapperSet(address indexed stablecoin, address indexed wrapper);
 
     /**
      * @dev Internal function to access the contract's storage
@@ -230,6 +242,40 @@ contract EtherFiDataProvider is UpgradeableProxy {
             _onlyAdminTimelock();
         }
         _configureDefaultModules(modules, shouldWhitelist);
+    }
+
+    /**
+     * @notice Sets the StableVault wrapper each stablecoin is held in; a zero wrapper removes the pair
+     * @dev Only callable by addresses with ADMIN_TIMELOCK_ROLE. Modules wrap a paired stablecoin on receipt and
+     *      unwrap it before an operation that uses it, so both directions are stored. A token can sit on one side
+     *      of one pair only.
+     * @param stablecoins Stablecoins to configure
+     * @param wrappers Wrapper per stablecoin; must report the stablecoin as its underlying
+     */
+    function setStableWrappers(address[] calldata stablecoins, address[] calldata wrappers) external {
+        _onlyAdminTimelock();
+        uint256 len = stablecoins.length;
+        if (len != wrappers.length) revert ArrayLengthMismatch();
+        EtherFiDataProviderStorage storage $ = _getEtherFiDataProviderStorage();
+
+        for (uint256 i = 0; i < len; ++i) {
+            address stablecoin = stablecoins[i];
+            address wrapper = wrappers[i];
+            if (stablecoin == address(0)) revert InvalidInput();
+
+            address oldWrapper = $.stableWrappers[stablecoin];
+            if (oldWrapper != address(0)) delete $.stableUnderlyings[oldWrapper];
+
+            if (wrapper != address(0)) {
+                if (address(IStableVault(wrapper).underlying()) != stablecoin) revert InvalidStableWrapper();
+                // No chains and no shared wrappers: a wrapper is never a stablecoin of another pair, and the other way round
+                if ($.stableUnderlyings[stablecoin] != address(0) || $.stableWrappers[wrapper] != address(0) || $.stableUnderlyings[wrapper] != address(0)) revert InvalidStableWrapper();
+                $.stableUnderlyings[wrapper] = stablecoin;
+            }
+
+            $.stableWrappers[stablecoin] = wrapper;
+            emit StableWrapperSet(stablecoin, wrapper);
+        }
     }
 
     /**
@@ -420,6 +466,24 @@ contract EtherFiDataProvider is UpgradeableProxy {
      */
     function getEtherFiSafeFactory() public view returns (address) {
         return address(_getEtherFiDataProviderStorage().etherFiSafeFactory);
+    }
+
+    /**
+     * @notice Returns the StableVault wrapper a stablecoin is held in
+     * @param stablecoin Address of the stablecoin
+     * @return The wrapper, zero if the token has none
+     */
+    function getStableWrapper(address stablecoin) public view returns (address) {
+        return _getEtherFiDataProviderStorage().stableWrappers[stablecoin];
+    }
+
+    /**
+     * @notice Returns the stablecoin a StableVault wrapper unwraps to
+     * @param wrapper Address of the wrapper
+     * @return The stablecoin, zero if the token is not a stable wrapper
+     */
+    function getStableUnderlying(address wrapper) public view returns (address) {
+        return _getEtherFiDataProviderStorage().stableUnderlyings[wrapper];
     }
 
     /**

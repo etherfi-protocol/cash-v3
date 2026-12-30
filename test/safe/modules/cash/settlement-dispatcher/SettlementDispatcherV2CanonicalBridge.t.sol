@@ -37,6 +37,8 @@ contract SettlementDispatcherV2CanonicalBridgeTest is Test, Constants {
         dataProvider = makeAddr("dataProvider");
 
         vm.mockCall(dataProvider, abi.encodeWithSignature("getRefundWallet()"), abi.encode(makeAddr("defaultRefund")));
+        // No token in these tests is a stable wrapper
+        vm.mockCall(dataProvider, abi.encodeWithSignature("getStableUnderlying(address)"), abi.encode(address(0)));
 
         vm.startPrank(owner);
 

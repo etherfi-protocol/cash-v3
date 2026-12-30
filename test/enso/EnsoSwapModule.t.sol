@@ -15,6 +15,7 @@ import { ILendGateway } from "../../src/interfaces/ILendGateway.sol";
 import { CashVerificationLib } from "../../src/libraries/CashVerificationLib.sol";
 import { MockERC20 } from "../../src/mocks/MockERC20.sol";
 import { ModuleBase } from "../../src/modules/ModuleBase.sol";
+import { StableVault } from "../../src/stable-vault/StableVault.sol";
 import { UpgradeableProxy } from "../../src/utils/UpgradeableProxy.sol";
 import { SafeTestSetup } from "../safe/SafeTestSetup.t.sol";
 import { RoleRegistry } from "../../src/role-registry/RoleRegistry.sol";
@@ -474,6 +475,47 @@ contract EnsoSwapModuleTest is SafeTestSetup {
         assertEq(cashModule.getData(address(safe)).pendingWithdrawalRequest.recipient, address(0));
         // Approval is reset to zero after forwarding the swap.
         assertEq(usdc.allowance(address(safe), address(ensoRouter)), 0);
+    }
+
+    /// A stablecoin held as its StableVault wrapper: the hold sits on the wrapper, and executing the swap
+    /// unwraps it so the router pulls the stablecoin.
+    function test_executeSwap_unwrapsAStableWrapperBeforeTheRouterPulls() public {
+        MockERC20 brl = new MockERC20("Brazilian Real Stablecoin", "BRL", 6);
+        address vaultImpl = address(new StableVault("ether.fi BRL", "eBRL", address(brl)));
+        StableVault eBRL = StableVault(address(new UUPSProxy(vaultImpl, abi.encodeWithSelector(StableVault.initialize.selector, address(roleRegistry)))));
+        address[] memory stablecoins = new address[](1);
+        stablecoins[0] = address(brl);
+        address[] memory wrappers = new address[](1);
+        wrappers[0] = address(eBRL);
+        vm.prank(owner);
+        dataProvider.setStableWrappers(stablecoins, wrappers);
+        _markSpendOnlyAsset(address(eBRL));
+
+        brl.mint(address(this), SRC_AMOUNT);
+        brl.approve(address(eBRL), SRC_AMOUNT);
+        eBRL.deposit(SRC_AMOUNT);
+        eBRL.transfer(address(safe), SRC_AMOUNT);
+
+        EnsoSwapModule.Order memory order = _baseOrder();
+        order.srcToken = address(brl);
+        bytes memory swapData = abi.encodeCall(EnsoRouterStub.swap, (address(brl), SRC_AMOUNT));
+        (address[] memory signers, bytes[] memory sigs) = _signRequest(order, swapData);
+        module.requestSwap(address(safe), order, swapData, signers, sigs);
+
+        // Held, not executed: the reservation is on the wrapper and nothing is unwrapped during the delay
+        assertEq(ensoRouter.callCount(), 0);
+        assertEq(cashModule.getPendingWithdrawalAmount(address(safe), address(eBRL)), SRC_AMOUNT);
+        assertEq(eBRL.balanceOf(address(safe)), SRC_AMOUNT);
+        assertEq(brl.balanceOf(address(safe)), 0);
+
+        _warpPastDelay();
+        _executeAsKeeper();
+
+        assertEq(ensoRouter.pulled(), SRC_AMOUNT);
+        assertEq(brl.balanceOf(address(ensoRouter)), SRC_AMOUNT, "router did not receive the stablecoin");
+        assertEq(eBRL.balanceOf(address(safe)), 0);
+        assertEq(eBRL.totalSupply(), 0);
+        assertEq(cashModule.getData(address(safe)).pendingWithdrawalRequest.recipient, address(0));
     }
 
     function test_executeSwap_forwardsExactKeeperFundedNativeFee() public {

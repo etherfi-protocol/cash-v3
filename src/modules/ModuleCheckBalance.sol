@@ -6,6 +6,7 @@ import { IERC20 } from "@openzeppelin/contracts/interfaces/IERC20.sol";
 import { ICashModule, WithdrawalRequest } from "../interfaces/ICashModule.sol";
 import { IEtherFiDataProvider } from "../interfaces/IEtherFiDataProvider.sol";
 import { IEtherFiSafe } from "../interfaces/IEtherFiSafe.sol";
+import { IStableVault } from "../interfaces/IStableVault.sol";
 import { SignatureUtils } from "../libraries/SignatureUtils.sol";
 import { Constants } from "../utils/Constants.sol";
 
@@ -18,6 +19,11 @@ abstract contract ModuleCheckBalance is Constants {
     using SignatureUtils for bytes32;
 
     ICashModule public immutable cashModule;
+    /// @dev Holds the stablecoin-to-wrapper pairs. Separate from ModuleBase's reference so this contract stands alone.
+    IEtherFiDataProvider private immutable _stableWrapperRegistry;
+
+    /// @notice Emitted when a module unwraps a safe's stable wrapper to source the stablecoin for an operation
+    event StableUnwrapped(address indexed safe, address indexed wrapper, address indexed stablecoin, uint256 amount);
 
     /// @notice Thrown when insufficient amount is available for use from the safe
     error InsufficientAvailableBalanceOnSafe();
@@ -26,6 +32,45 @@ abstract contract ModuleCheckBalance is Constants {
 
     constructor(address _etherFiDataProvider) {
         cashModule = ICashModule(IEtherFiDataProvider(_etherFiDataProvider).getCashModule());
+        _stableWrapperRegistry = IEtherFiDataProvider(_etherFiDataProvider);
+    }
+
+    /**
+     * @notice The StableVault wrapper a safe holds `asset` in, zero if the asset has none
+     * @param asset Address of the asset
+     * @return The wrapper
+     */
+    function _stableWrapperOf(address asset) internal view returns (address) {
+        if (asset == ETH) return address(0);
+        return _stableWrapperRegistry.getStableWrapper(asset);
+    }
+
+    /**
+     * @notice Unwraps up to `shortfall` of the safe's stable wrapper into `asset`, so an operation can use the stablecoin
+     * @dev A safe holds a supported stablecoin as its StableVault wrapper. An operation names the stablecoin, and this
+     *      sources what the safe is missing loose by unwrapping 1:1, capped at the wrapper balance net of pending
+     *      withdrawals. No-op for an asset without a wrapper. The calling module must be enabled on the safe.
+     * @param safe The safe whose wrapper is unwrapped
+     * @param asset The stablecoin the operation needs
+     * @param shortfall How much of the stablecoin the safe is missing loose
+     * @return unwrapped Amount of the stablecoin now loose in the safe from this call
+     */
+    function _unwrapStableShortfall(address safe, address asset, uint256 shortfall) internal returns (uint256 unwrapped) {
+        if (shortfall == 0) return 0;
+        address wrapper = _stableWrapperOf(asset);
+        if (wrapper == address(0)) return 0;
+
+        unwrapped = _getAvailableAmount(safe, wrapper);
+        if (unwrapped > shortfall) unwrapped = shortfall;
+        if (unwrapped == 0) return 0;
+
+        address[] memory to = new address[](1);
+        bytes[] memory data = new bytes[](1);
+        to[0] = wrapper;
+        data[0] = abi.encodeCall(IStableVault.withdraw, (unwrapped));
+        IEtherFiSafe(safe).execTransactionFromModule(to, new uint256[](1), data);
+
+        emit StableUnwrapped(safe, wrapper, asset, unwrapped);
     }
 
     /**
@@ -54,6 +99,18 @@ abstract contract ModuleCheckBalance is Constants {
      */
     function _checkAmountAvailable(address safe, address asset, uint256 amount) internal view {
         if (amount > _getAvailableAmount(safe, asset)) revert InsufficientAvailableBalanceOnSafe();
+    }
+
+    /**
+     * @notice Unwraps the safe's stable wrapper to cover whatever part of `amount` of `asset` is not loose
+     * @dev For modules that check the balance themselves. Gateway consumers use _pullAndRequire, which also pulls from Aave.
+     * @param safe The safe whose wrapper is unwrapped
+     * @param asset The stablecoin the operation needs
+     * @param amount The full amount the operation needs
+     */
+    function _unwrapStableIfShort(address safe, address asset, uint256 amount) internal {
+        uint256 available = _getAvailableAmount(safe, asset);
+        if (amount > available) _unwrapStableShortfall(safe, asset, amount - available);
     }
 
     /**

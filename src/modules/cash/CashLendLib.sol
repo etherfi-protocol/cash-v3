@@ -12,6 +12,7 @@ import { IEtherFiDataProvider } from "../../interfaces/IEtherFiDataProvider.sol"
 import { IEtherFiSafe } from "../../interfaces/IEtherFiSafe.sol";
 import { ILendGateway } from "../../interfaces/ILendGateway.sol";
 import { IPriceProvider } from "../../interfaces/IPriceProvider.sol";
+import { IStableVault } from "../../interfaces/IStableVault.sol";
 import { CashVerificationLib } from "../../libraries/CashVerificationLib.sol";
 import { LendSourcingLib } from "../../libraries/LendSourcingLib.sol";
 import { CashModuleStorageContract } from "./CashModuleStorageContract.sol";
@@ -884,6 +885,59 @@ library CashLendLib {
         }
 
         return s;
+    }
+
+    /**
+     * @notice Sends a matured withdrawal request's tokens from the safe to its recipient, skipping zero amounts
+     * @dev The execution half of CashModule._processWithdrawal; lives here for the module's code-size budget.
+     *      A StableVault wrapper is unwrapped in the safe and the recipient gets the stablecoin it wraps. The
+     *      request and its hold stay on the wrapper until this point: card spends take the wrapper, so a spend
+     *      can still win over the hold through the withdrawal delay.
+     * @param dataProvider The module's data provider (for the stable wrapper pairs)
+     * @param safe Address of the EtherFi Safe
+     * @param request The pending withdrawal request being processed
+     */
+    function withdrawalTransfers(IEtherFiDataProvider dataProvider, address safe, WithdrawalRequest storage request) external {
+        address recipient = request.recipient;
+        uint256 len = request.tokens.length;
+
+        // A stable wrapper takes two calls: unwrap, then send the stablecoin
+        address[] memory to = new address[](len * 2);
+        bytes[] memory data = new bytes[](len * 2);
+        uint256 counter;
+
+        for (uint256 i = 0; i < len;) {
+            uint256 amount = request.amounts[i];
+            if (amount != 0) {
+                address token = request.tokens[i];
+                address stablecoin = dataProvider.getStableUnderlying(token);
+                if (stablecoin != address(0)) {
+                    to[counter] = token;
+                    data[counter] = abi.encodeCall(IStableVault.withdraw, (amount));
+                    unchecked {
+                        ++counter;
+                    }
+                    token = stablecoin;
+                }
+                to[counter] = token;
+                data[counter] = abi.encodeWithSelector(IERC20.transfer.selector, recipient, amount);
+                unchecked {
+                    ++counter;
+                }
+            }
+
+            unchecked {
+                ++i;
+            }
+        }
+
+        if (counter != 0) {
+            assembly ("memory-safe") {
+                mstore(to, counter)
+                mstore(data, counter)
+            }
+            IEtherFiSafe(safe).execTransactionFromModule(to, new uint256[](counter), data);
+        }
     }
 
     /**
