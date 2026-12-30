@@ -480,29 +480,13 @@ contract EnsoSwapModuleTest is SafeTestSetup {
     /// A stablecoin held as its StableVault wrapper: the hold sits on the wrapper, and executing the swap
     /// unwraps it so the router pulls the stablecoin.
     function test_executeSwap_unwrapsAStableWrapperBeforeTheRouterPulls() public {
-        MockERC20 brl = new MockERC20("Brazilian Real Stablecoin", "BRL", 6);
-        address vaultImpl = address(new StableVault("ether.fi BRL", "eBRL", address(brl)));
-        StableVault eBRL = StableVault(address(new UUPSProxy(vaultImpl, abi.encodeWithSelector(StableVault.initialize.selector, address(roleRegistry)))));
-        address[] memory stablecoins = new address[](1);
-        stablecoins[0] = address(brl);
-        address[] memory wrappers = new address[](1);
-        wrappers[0] = address(eBRL);
-        vm.prank(owner);
-        dataProvider.setStableWrappers(stablecoins, wrappers);
-        _markSpendOnlyAsset(address(eBRL));
+        (MockERC20 brl, StableVault eBRL) = _deployStableWrapper();
 
         // 600 already wrapped, 400 received and not wrapped yet: the request wraps it so the hold covers all 1000
-        brl.mint(address(this), 600e6);
-        brl.approve(address(eBRL), 600e6);
-        eBRL.deposit(600e6);
-        eBRL.transfer(address(safe), 600e6);
+        _giveSafeWrapped(brl, eBRL, 600e6);
         brl.mint(address(safe), SRC_AMOUNT - 600e6);
 
-        EnsoSwapModule.Order memory order = _baseOrder();
-        order.srcToken = address(brl);
-        bytes memory swapData = abi.encodeCall(EnsoRouterStub.swap, (address(brl), SRC_AMOUNT));
-        (address[] memory signers, bytes[] memory sigs) = _signRequest(order, swapData);
-        module.requestSwap(address(safe), order, swapData, signers, sigs);
+        _requestStableSwap(brl);
 
         // Held, not executed: the reservation is on the wrapper and nothing is unwrapped during the delay
         assertEq(ensoRouter.callCount(), 0);
@@ -519,6 +503,48 @@ contract EnsoSwapModuleTest is SafeTestSetup {
         assertEq(eBRL.balanceOf(address(safe)), 0);
         assertEq(eBRL.totalSupply(), 0);
         assertEq(cashModule.getData(address(safe)).pendingWithdrawalRequest.recipient, address(0));
+    }
+
+    /// The wrapper already covers the swap, so stablecoin sitting unwrapped in the safe is left alone. Anyone can
+    /// send a safe stablecoin, and a wrap the hold does not need must not be able to fail the request.
+    function test_requestSwap_doesNotWrapWhenTheWrapperCoversTheHold() public {
+        (MockERC20 brl, StableVault eBRL) = _deployStableWrapper();
+        _giveSafeWrapped(brl, eBRL, SRC_AMOUNT);
+        brl.mint(address(safe), 50e6);
+
+        _requestStableSwap(brl);
+
+        assertEq(cashModule.getPendingWithdrawalAmount(address(safe), address(eBRL)), SRC_AMOUNT);
+        assertEq(eBRL.balanceOf(address(safe)), SRC_AMOUNT);
+        assertEq(brl.balanceOf(address(safe)), 50e6);
+    }
+
+    /// The swap request replaces the member's pending withdrawal, so stablecoin that withdrawal reserved counts
+    /// towards the new hold and is wrapped for it.
+    function test_requestSwap_wrapsStablecoinReservedByTheWithdrawalItReplaces() public {
+        (MockERC20 brl, StableVault eBRL) = _deployStableWrapper();
+        _giveSafeWrapped(brl, eBRL, 600e6);
+        brl.mint(address(safe), SRC_AMOUNT - 600e6);
+
+        address[] memory tokens = new address[](1);
+        tokens[0] = address(brl);
+        uint256[] memory amounts = new uint256[](1);
+        amounts[0] = SRC_AMOUNT - 600e6;
+        bool[] memory whitelist = new bool[](1);
+        whitelist[0] = true;
+        vm.prank(owner);
+        cashModule.configureWithdrawAssets(tokens, whitelist);
+        address withdrawRecipient = makeAddr("withdrawRecipient");
+        bytes32 digest = keccak256(abi.encodePacked(CashVerificationLib.REQUEST_WITHDRAWAL_METHOD, block.chainid, address(safe), safe.nonce(), abi.encode(tokens, amounts, withdrawRecipient))).toEthSignedMessageHash();
+        (address[] memory wSigners, bytes[] memory wSigs) = _twoSig(digest);
+        cashModule.requestWithdrawal(address(safe), tokens, amounts, withdrawRecipient, wSigners, wSigs);
+
+        _requestStableSwap(brl);
+
+        assertEq(cashModule.getData(address(safe)).pendingWithdrawalRequest.recipient, address(module));
+        assertEq(cashModule.getPendingWithdrawalAmount(address(safe), address(eBRL)), SRC_AMOUNT);
+        assertEq(eBRL.balanceOf(address(safe)), SRC_AMOUNT);
+        assertEq(brl.balanceOf(address(safe)), 0);
     }
 
     function test_executeSwap_forwardsExactKeeperFundedNativeFee() public {
@@ -896,6 +922,36 @@ contract EnsoSwapModuleTest is SafeTestSetup {
         sigs[0] = abi.encodePacked(r1, s1, v1);
         sigs[1] = abi.encodePacked(r2, s2, v2);
         return (signers, sigs);
+    }
+
+    /// @dev A stablecoin and its StableVault wrapper, paired on the data provider, with the wrapper a spend asset
+    function _deployStableWrapper() internal returns (MockERC20 brl, StableVault eBRL) {
+        brl = new MockERC20("Brazilian Real Stablecoin", "BRL", 6);
+        address vaultImpl = address(new StableVault("ether.fi BRL", "eBRL", address(brl)));
+        eBRL = StableVault(address(new UUPSProxy(vaultImpl, abi.encodeWithSelector(StableVault.initialize.selector, address(roleRegistry)))));
+        address[] memory stablecoins = new address[](1);
+        stablecoins[0] = address(brl);
+        address[] memory wrappers = new address[](1);
+        wrappers[0] = address(eBRL);
+        vm.prank(owner);
+        dataProvider.setStableWrappers(stablecoins, wrappers);
+        _markSpendOnlyAsset(address(eBRL));
+    }
+
+    function _giveSafeWrapped(MockERC20 brl, StableVault eBRL, uint256 amount) internal {
+        brl.mint(address(this), amount);
+        brl.approve(address(eBRL), amount);
+        eBRL.deposit(amount);
+        eBRL.transfer(address(safe), amount);
+    }
+
+    /// @dev Requests a swap of SRC_AMOUNT of the stablecoin, named as the stablecoin
+    function _requestStableSwap(MockERC20 brl) internal {
+        EnsoSwapModule.Order memory order = _baseOrder();
+        order.srcToken = address(brl);
+        bytes memory swapData = abi.encodeCall(EnsoRouterStub.swap, (address(brl), SRC_AMOUNT));
+        (address[] memory signers, bytes[] memory sigs) = _signRequest(order, swapData);
+        module.requestSwap(address(safe), order, swapData, signers, sigs);
     }
 
     function _request(EnsoSwapModule.Order memory order) internal {

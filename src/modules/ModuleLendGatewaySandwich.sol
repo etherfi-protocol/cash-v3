@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+
 import { Mode, SafeData } from "../interfaces/ICashModule.sol";
 import { IDebtManager } from "../interfaces/IDebtManager.sol";
 import { ILendGateway } from "../interfaces/ILendGateway.sol";
@@ -90,9 +92,11 @@ abstract contract ModuleLendGatewaySandwich is ModuleCheckBalance {
     /**
      * @notice Places the CashModule withdrawal hold for an operation that will use `amount` of `asset`
      * @dev A safe holds a supported stablecoin as its StableVault wrapper, and a hold reserves what the safe holds.
-     *      Card spends take the wrapper, so holding the wrapper keeps a spend able to win over the hold. Stablecoin
-     *      that arrived and is not wrapped yet is wrapped first, so the hold can cover the full amount. The
-     *      operation unwraps once the hold is released, in _pullAndRequire.
+     *      Card spends take the wrapper, so holding the wrapper keeps a spend able to win over the hold. If the
+     *      wrapper balance is short of `amount`, stablecoin that arrived and is not wrapped yet is wrapped to cover
+     *      the difference, and nothing is wrapped otherwise. Whole balances are used, not available ones: the
+     *      request replaces any pending withdrawal, so what that one reserved is free again. The operation unwraps
+     *      once the hold is released, in _pullAndRequire.
      * @param safe The safe the hold is placed on
      * @param asset The asset the operation uses
      * @param amount The amount the operation uses
@@ -100,8 +104,17 @@ abstract contract ModuleLendGatewaySandwich is ModuleCheckBalance {
      */
     function _requestSolvencyHold(address safe, address asset, uint256 amount) internal returns (address holdAsset) {
         holdAsset = _stableWrapperOf(asset);
-        if (holdAsset == address(0)) holdAsset = asset;
-        else _wrapLooseStable(safe, asset, holdAsset);
+        if (holdAsset == address(0)) {
+            holdAsset = asset;
+        } else {
+            uint256 wrapped = IERC20(holdAsset).balanceOf(safe);
+            if (amount > wrapped) {
+                uint256 toWrap = amount - wrapped;
+                uint256 loose = IERC20(asset).balanceOf(safe);
+                if (toWrap > loose) toWrap = loose;
+                if (toWrap != 0) _wrapStable(safe, asset, holdAsset, toWrap);
+            }
+        }
         cashModule.requestWithdrawalByModule(safe, holdAsset, amount);
     }
 

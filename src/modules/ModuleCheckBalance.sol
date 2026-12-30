@@ -103,16 +103,15 @@ abstract contract ModuleCheckBalance is Constants {
     }
 
     /**
-     * @notice Wraps the stablecoin loose in the safe, net of pending withdrawals, into its stable wrapper
+     * @notice Wraps `amount` of the safe's stablecoin into its stable wrapper
      * @dev For a caller about to reserve the wrapper: stablecoin that arrived and is not wrapped yet would sit
      *      outside the reservation. The calling module must be enabled on the safe.
      * @param safe The safe whose stablecoin is wrapped
      * @param stablecoin The stablecoin to wrap
      * @param wrapper The stablecoin's StableVault wrapper
+     * @param amount The amount to wrap
      */
-    function _wrapLooseStable(address safe, address stablecoin, address wrapper) internal {
-        uint256 amount = _getAvailableAmount(safe, stablecoin);
-        if (amount == 0) return;
+    function _wrapStable(address safe, address stablecoin, address wrapper, uint256 amount) internal {
 
         address[] memory to = new address[](3);
         bytes[] memory data = new bytes[](3);
