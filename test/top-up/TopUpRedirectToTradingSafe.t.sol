@@ -83,8 +83,8 @@ contract TopUpRedirectToTradingSafeTest is Test {
             roleRegistryImpl,
             abi.encodeWithSelector(RoleRegistry.initialize.selector, owner)
         )));
-        roleRegistry.grantRole(roleRegistry.PAUSER(), pauser);
-        roleRegistry.grantRole(roleRegistry.UNPAUSER(), unpauser);
+        roleRegistry.grantRole(roleRegistry.TIMED_PAUSER(), pauser);
+        roleRegistry.grantRole(roleRegistry.PAUSE_ADMIN(), unpauser);
         roleRegistry.grantRole(keccak256("ADMIN_TIMELOCK_ROLE"), owner);
         roleRegistry.grantRole(keccak256("ADMIN_ROLE"), owner);
 
@@ -181,7 +181,7 @@ contract TopUpRedirectToTradingSafeTest is Test {
     }
 
     function test_factoryRedirect_revertsWhenPaused() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         factory.pause();
         vm.prank(stranger);
         vm.expectRevert(PausableUpgradeable.EnforcedPause.selector);
@@ -334,7 +334,7 @@ contract TopUpRedirectToTradingSafeTest is Test {
     }
 
     function test_batchRedirect_revertsWhenPaused() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         factory.pause();
 
         address[] memory topUps = new address[](1);

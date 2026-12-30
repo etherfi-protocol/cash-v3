@@ -7,6 +7,7 @@ import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/Mes
 import {OpenOceanSwapDescription, IOpenOceanCaller, IOpenOceanRouter} from "../../interfaces/IOpenOcean.sol";
 import { IEtherFiSafe } from "../../interfaces/IEtherFiSafe.sol";
 import { ModuleBase } from "../ModuleBase.sol";
+import { UpgradeableProxy } from "../../utils/UpgradeableProxy.sol";
 import { ModuleCheckBalance } from "../ModuleCheckBalance.sol";
 import { ModuleLendGatewaySandwich } from "../ModuleLendGatewaySandwich.sol";
 
@@ -18,7 +19,7 @@ import { ModuleLendGatewaySandwich } from "../ModuleLendGatewaySandwich.sol";
  *      Aave, so the swap sandwiches the aggregator call: it withdraws any shortfall of the input from the
  *      safe's Aave position, swaps, and re-supplies the output when the gateway lists it as a reserve.
  */
-contract OpenOceanSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySandwich {
+contract OpenOceanSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySandwich, UpgradeableProxy {
     using MessageHashUtils for bytes32;
 
     /// @notice OpenOcean router contract to give allowance to perform swaps
@@ -53,7 +54,16 @@ contract OpenOceanSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewa
      * @param _dataProvider Address of the EtherFi data provider contract
      */
     constructor(address _swapRouter, address _dataProvider) ModuleBase(_dataProvider) ModuleCheckBalance(_dataProvider) {
+        _disableInitializers();
         swapRouter = _swapRouter;
+    }
+
+    /**
+     * @notice Sets up the proxy with the role registry that gates upgrades and pause calls
+     * @param _roleRegistry Address of the role registry contract
+     */
+    function initialize(address _roleRegistry) external initializer {
+        __UpgradeableProxy_init(_roleRegistry);
     }
 
     /**

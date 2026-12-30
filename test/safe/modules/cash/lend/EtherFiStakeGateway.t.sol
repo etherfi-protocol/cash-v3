@@ -7,6 +7,8 @@ import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/Mes
 import { IL2SyncPool } from "../../../../../src/interfaces/IL2SyncPool.sol";
 import { EtherFiStakeModule } from "../../../../../src/modules/etherfi/EtherFiStakeModule.sol";
 import { CashGatewayTestSetup } from "./CashGatewayTestSetup.t.sol";
+import { UUPSProxy } from "../../../../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../../../../src/interfaces/IEtherFiDataProvider.sol";
 
 /// @dev Sync pool stub: returns weETH 1:1 to the staking safe (pre-funded with weETH in setUp), keeping the
 ///      ETH sent by the module. Enough to drive the sandwich without the real L2 staking mechanics.
@@ -49,7 +51,7 @@ contract EtherFiStakeGatewayTest is CashGatewayTestSetup {
         syncPool = new MockSyncPool(address(weETH));
         deal(address(weETH), address(syncPool), 100 ether);
 
-        stakeModule = new EtherFiStakeModule(address(dataProvider), address(syncPool), weth, address(weETH));
+        stakeModule = EtherFiStakeModule(address(new UUPSProxy(address(new EtherFiStakeModule(address(dataProvider), address(syncPool), weth, address(weETH))), abi.encodeCall(EtherFiStakeModule.initialize, (address(IEtherFiDataProvider(address(dataProvider)).roleRegistry()))))));
         _enableModule(address(stakeModule));
 
         vm.startPrank(owner);

@@ -285,7 +285,7 @@ contract DeployCashLendProd is Utils, GnosisHelpers, CashLendProdConfig {
 
     function _deployLiquid(string memory name, address old, address dataProvider, bool referrer) internal returns (address) {
         (address[] memory assets, address[] memory tellers) = _liquidConfig(EtherFiLiquidModule(old));
-        bytes memory args = abi.encode(assets, tellers, dataProvider, EtherFiLiquidModule(old).weth());
+        bytes memory args = abi.encode(dataProvider, EtherFiLiquidModule(old).weth());
         bytes memory creationCode = referrer ? type(EtherFiLiquidModuleWithReferrer).creationCode : type(EtherFiLiquidModule).creationCode;
         return _create3(name, abi.encodePacked(creationCode, args));
     }
@@ -302,12 +302,12 @@ contract DeployCashLendProd is Utils, GnosisHelpers, CashLendProdConfig {
 
     function _deployMidas(address old, address dataProvider) internal returns (address) {
         (address[] memory tokens, address[] memory deposits, address[] memory redemptions) = _midasConfig(MidasModule(old));
-        bytes memory args = abi.encode(dataProvider, tokens, deposits, redemptions);
+        bytes memory args = abi.encode(dataProvider);
         return _create3("MidasModule", abi.encodePacked(type(MidasModule).creationCode, args));
     }
 
     function _deployBeHype(address old, address dataProvider) internal returns (address) {
-        bytes memory args = abi.encode(dataProvider, address(BeHYPEStakeModule(old).staker()), BeHYPEStakeModule(old).whype(), BeHYPEStakeModule(old).beHYPE(), BeHYPEStakeModule(old).getRefundGasLimit());
+        bytes memory args = abi.encode(dataProvider, address(BeHYPEStakeModule(old).staker()), BeHYPEStakeModule(old).whype(), BeHYPEStakeModule(old).beHYPE());
         return _create3("BeHYPEModule", abi.encodePacked(type(BeHYPEStakeModule).creationCode, args));
     }
 

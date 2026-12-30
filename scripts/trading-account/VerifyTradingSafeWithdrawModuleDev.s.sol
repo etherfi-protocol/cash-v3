@@ -51,7 +51,7 @@ contract VerifyTradingSafeWithdrawModuleDev is Utils {
         require(provider.isWhitelistedModule(module), "module not whitelisted");
         require(provider.isDefaultModule(module), "module not default");
         require(registry.hasRole(registry.PAUSER(), DEV_ADMIN), "dev admin not PAUSER");
-        require(registry.hasRole(registry.UNPAUSER(), DEV_ADMIN), "dev admin not UNPAUSER");
+        require(registry.hasRole(keccak256("UNPAUSER"), DEV_ADMIN), "dev admin not UNPAUSER");
         require(registry.owner() == DEV_ADMIN, "dev admin does not own the dev RoleRegistry");
 
         _requirePauseSwitchLive(module);

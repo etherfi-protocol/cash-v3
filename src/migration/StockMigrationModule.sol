@@ -195,7 +195,7 @@ contract StockMigrationModule is ModuleBase, ModuleCheckBalance, ModuleLendGatew
     function _swapSupplied(address safe, address standIn, address wrapper, uint256 supplied) internal {
         ILendGateway lendGateway = gateway();
         IERC20(wrapper).safeTransfer(safe, supplied);
-        lendGateway.supply(safe, wrapper, supplied);
+        lendGateway.supplyUnmetered(safe, wrapper, supplied);
         uint256 balanceBefore = IERC20(standIn).balanceOf(safe);
         lendGateway.withdraw(safe, standIn, supplied, safe);
         _safeTransferOut(safe, standIn, IERC20(standIn).balanceOf(safe) - balanceBefore);

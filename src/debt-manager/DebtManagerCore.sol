@@ -758,7 +758,7 @@ contract DebtManagerCore is DebtManagerStorageContract {
                     // Typed pre-check mirroring the borrow side, so a reserve that cannot take the
                     // supply surfaces as a routable error for the runner, not a raw Aave revert
                     if (_gateway.supplyHeadroom(collateralTokens[i]) < bal) revert LendGatewayCannotAcceptSupply(collateralTokens[i]);
-                    _gateway.supply(safe, collateralTokens[i], bal);
+                    _gateway.supplyUnmetered(safe, collateralTokens[i], bal);
                 }
                 unchecked {
                     ++i;

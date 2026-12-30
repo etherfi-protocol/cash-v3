@@ -123,7 +123,7 @@ contract EnableStockWithdrawModuleOP3CP is StockWithdrawConfig, GnosisHelpers {
         // Emergency stop must be available from the moment the module goes live, since the
         // admin setters are not reachable until phase 2.
         require(roleRegistry.hasRole(roleRegistry.PAUSER(), SAFE), "Safe lacks PAUSER - do not enable without an emergency stop");
-        require(roleRegistry.hasRole(roleRegistry.UNPAUSER(), SAFE), "Safe lacks UNPAUSER");
+        require(roleRegistry.hasRole(keccak256("UNPAUSER"), SAFE), "Safe lacks UNPAUSER");
 
         // Idempotence: refuse to build a bundle that is already applied.
         require(!dataProvider.isWhitelistedModule(address(module)), "module already whitelisted - enable already done?");

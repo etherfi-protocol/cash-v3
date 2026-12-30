@@ -15,6 +15,8 @@ import { TradingSafe } from "../../src/trading-safe/TradingSafe.sol";
 import { TradingSafeFactory } from "../../src/trading-safe/TradingSafeFactory.sol";
 import { TradingSafeLiquidDepositModule } from "../../src/trading-safe/TradingSafeLiquidDepositModule.sol";
 import { TradingSafeTestBase } from "./TradingSafeTestBase.t.sol";
+import { UUPSProxy } from "../../src/UUPSProxy.sol";
+import { UpgradeableProxy } from "../../src/utils/UpgradeableProxy.sol";
 
 /// @dev Minimal stand-in for the Liquid BTC Veda BoringVault: the ERC20 share token that is also
 ///      the approved spender that pulls the deposit asset. Only the configured teller may `enter`.
@@ -139,15 +141,15 @@ contract TradingSafeLiquidDepositModuleTest is TradingSafeTestBase {
 
         roleRegistry.grantRole(factory.TRADING_SAFE_FACTORY_ADMIN_ROLE(), owner);
         roleRegistry.grantRole(roleRegistry.ADMIN_TIMELOCK_ROLE(), owner);
-        roleRegistry.grantRole(roleRegistry.PAUSER(), pauser);
-        roleRegistry.grantRole(roleRegistry.UNPAUSER(), unpauser);
+        roleRegistry.grantRole(roleRegistry.TIMED_PAUSER(), pauser);
+        roleRegistry.grantRole(roleRegistry.PAUSE_ADMIN(), unpauser);
 
         wbtc = new MockERC20("Wrapped BTC", "WBTC", 8);
         liquidBtc = new MockBoringVault();
         teller = new MockLiquidTeller(liquidBtc);
         liquidBtc.setTeller(address(teller));
 
-        module = new TradingSafeLiquidDepositModule(_single(address(liquidBtc)), _single(address(teller)), address(dataProvider));
+        module = TradingSafeLiquidDepositModule(address(new UUPSProxy(address(new TradingSafeLiquidDepositModule(address(dataProvider))), abi.encodeCall(TradingSafeLiquidDepositModule.initialize, (address(roleRegistry), _single(address(liquidBtc)), _single(address(teller)))))));
         roleRegistry.grantRole(module.TRADING_SAFE_LIQUID_DEPOSIT_MODULE_ADMIN(), owner);
 
         // Register as a DEFAULT module so it is enabled on every TradingSafe automatically.
@@ -167,23 +169,28 @@ contract TradingSafeLiquidDepositModuleTest is TradingSafeTestBase {
         topUp = factory.getTopUpAddress(safeAddr);
     }
 
-    // ---- Constructor validation ----
+    // ---- Initializer validation ----
 
-    function test_constructor_revertsOnZeroConfig() public {
-        address[] memory liquidAssets = _single(address(0));
+    function test_initialize_revertsOnZeroConfig() public {
+        address impl = address(new TradingSafeLiquidDepositModule(address(dataProvider)));
+        bytes memory initData = abi.encodeCall(TradingSafeLiquidDepositModule.initialize, (address(roleRegistry), _single(address(0)), _single(address(teller))));
         vm.expectRevert(ITradingSafeLiquidDepositModule.InvalidConfiguration.selector);
-        new TradingSafeLiquidDepositModule(liquidAssets, _single(address(teller)), address(dataProvider));
+        new UUPSProxy(impl, initData);
     }
 
-    function test_constructor_revertsIfTellerVaultMismatch() public {
+    function test_initialize_revertsIfTellerVaultMismatch() public {
         MockBoringVault otherVault = new MockBoringVault();
+        address impl = address(new TradingSafeLiquidDepositModule(address(dataProvider)));
+        bytes memory initData = abi.encodeCall(TradingSafeLiquidDepositModule.initialize, (address(roleRegistry), _single(address(otherVault)), _single(address(teller))));
         vm.expectRevert(ITradingSafeLiquidDepositModule.InvalidConfiguration.selector);
-        new TradingSafeLiquidDepositModule(_single(address(otherVault)), _single(address(teller)), address(dataProvider));
+        new UUPSProxy(impl, initData);
     }
 
-    function test_constructor_revertsIfConfigArrayLengthsMismatch() public {
+    function test_initialize_revertsIfConfigArrayLengthsMismatch() public {
+        address impl = address(new TradingSafeLiquidDepositModule(address(dataProvider)));
+        bytes memory initData = abi.encodeCall(TradingSafeLiquidDepositModule.initialize, (address(roleRegistry), _single(address(liquidBtc)), new address[](0)));
         vm.expectRevert(ITradingSafeLiquidDepositModule.ConfigArrayLengthMismatch.selector);
-        new TradingSafeLiquidDepositModule(_single(address(liquidBtc)), new address[](0), address(dataProvider));
+        new UUPSProxy(impl, initData);
     }
 
     // ---- Route configuration ----
@@ -227,7 +234,7 @@ contract TradingSafeLiquidDepositModuleTest is TradingSafeTestBase {
         module.addLiquidAssets(_single(address(liquidBtc)), _single(address(teller)));
 
         vm.prank(makeAddr("random"));
-        vm.expectRevert(ITradingSafeLiquidDepositModule.Unauthorized.selector);
+        vm.expectRevert(UpgradeableProxy.Unauthorized.selector);
         module.removeLiquidAssets(_single(address(liquidBtc)));
     }
 
@@ -418,7 +425,7 @@ contract TradingSafeLiquidDepositModuleTest is TradingSafeTestBase {
     // ---- Module enablement ----
 
     function test_deposit_revertsIfModuleNotEnabledOnSafe() public {
-        TradingSafeLiquidDepositModule module2 = new TradingSafeLiquidDepositModule(_single(address(liquidBtc)), _single(address(teller)), address(dataProvider));
+        TradingSafeLiquidDepositModule module2 = TradingSafeLiquidDepositModule(address(new UUPSProxy(address(new TradingSafeLiquidDepositModule(address(dataProvider))), abi.encodeCall(TradingSafeLiquidDepositModule.initialize, (address(roleRegistry), _single(address(liquidBtc)), _single(address(teller)))))));
         address[] memory mods = new address[](1);
         mods[0] = address(module2);
         bool[] memory flags = new bool[](1);
@@ -435,7 +442,7 @@ contract TradingSafeLiquidDepositModuleTest is TradingSafeTestBase {
     // ---- Pause ----
 
     function test_deposit_revertsWhenPaused() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         module.pause();
 
         wbtc.mint(safeAddr, WBTC_UNIT);
@@ -446,16 +453,16 @@ contract TradingSafeLiquidDepositModuleTest is TradingSafeTestBase {
 
     function test_pause_onlyPauser() public {
         vm.prank(makeAddr("random"));
-        vm.expectRevert(RoleRegistry.OnlyPauser.selector);
+        vm.expectRevert(RoleRegistry.OnlyPauseAdmin.selector);
         module.pause();
     }
 
     function test_unpause_onlyUnpauserAndResumes() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         module.pause();
 
         vm.prank(makeAddr("random"));
-        vm.expectRevert(RoleRegistry.OnlyUnpauser.selector);
+        vm.expectRevert(RoleRegistry.OnlyPauseAdmin.selector);
         module.unpause();
 
         vm.prank(unpauser);

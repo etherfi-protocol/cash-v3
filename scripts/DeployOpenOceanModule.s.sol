@@ -6,6 +6,8 @@ import {stdJson} from "forge-std/StdJson.sol";
 import { OpenOceanSwapModule } from "../src/modules/openocean-swap/OpenOceanSwapModule.sol";
 import {Utils, ChainConfig} from "./utils/Utils.sol";
 import {EtherFiDataProvider} from "../src/data-provider/EtherFiDataProvider.sol";
+import { UUPSProxy } from "../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../src/interfaces/IEtherFiDataProvider.sol";
 
 contract DeployOpenOceanModule is Utils {
     address openOceanSwapRouter = 0x6352a56caadC4F1E25CD6c75970Fa768A3304e64;
@@ -22,7 +24,7 @@ contract DeployOpenOceanModule is Utils {
             string(abi.encodePacked(".", "addresses", ".", "EtherFiDataProvider"))
         );
 
-        openOceanSwapModule = new OpenOceanSwapModule(openOceanSwapRouter, dataProvider);
+        openOceanSwapModule = OpenOceanSwapModule(address(new UUPSProxy(address(new OpenOceanSwapModule(openOceanSwapRouter, dataProvider)), abi.encodeCall(OpenOceanSwapModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry()))))));
 
         vm.stopBroadcast();
     }

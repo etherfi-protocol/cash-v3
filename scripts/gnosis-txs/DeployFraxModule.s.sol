@@ -6,6 +6,8 @@ import { console } from "forge-std/console.sol";
 
 import { FraxModule } from "../../src/modules/frax/FraxModule.sol";
 import { Utils } from "../utils/Utils.sol";
+import { UUPSProxy } from "../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../src/interfaces/IEtherFiDataProvider.sol";
 
 contract DeployFraxModule is Utils {
     address fraxusd = 0x397F939C3b91A74C321ea7129396492bA9Cdce82;
@@ -20,7 +22,7 @@ contract DeployFraxModule is Utils {
         vm.startBroadcast();
 
         // Deploy frax module
-        FraxModule fraxModule = new FraxModule(dataProvider, fraxusd, custodian, remoteHop);
+        FraxModule fraxModule = FraxModule(address(new UUPSProxy(address(new FraxModule(dataProvider, fraxusd, custodian, remoteHop)), abi.encodeCall(FraxModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry()))))));
 
         console.log("FraxModule deployed at:", address(fraxModule));
 

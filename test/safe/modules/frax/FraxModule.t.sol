@@ -13,6 +13,7 @@ import { ModuleCheckBalance } from "../../../../src/modules/ModuleCheckBalance.s
 import { FraxModule } from "../../../../src/modules/frax/FraxModule.sol";
 import { MessageHashUtils, SafeTestSetup } from "../../SafeTestSetup.t.sol";
 import { ChainConfig } from "../../../utils/Utils.sol";
+import { UUPSProxy } from "../../../../src/UUPSProxy.sol";
 
 interface IFraxCustodian {
     function maxDeposit(address recipient) external view returns (uint256);
@@ -42,7 +43,7 @@ contract FraxModuleTest is SafeTestSetup {
 
         vm.startPrank(owner);
 
-        fraxModule = new FraxModule(address(dataProvider), address(fraxusd), custodian, remoteHop);
+        fraxModule = FraxModule(address(new UUPSProxy(address(new FraxModule(address(dataProvider), address(fraxusd), custodian, remoteHop)), abi.encodeCall(FraxModule.initialize, (address(IEtherFiDataProvider(address(dataProvider)).roleRegistry()))))));
 
         address[] memory modules = new address[](1);
         modules[0] = address(fraxModule);

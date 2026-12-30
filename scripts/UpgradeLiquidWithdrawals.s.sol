@@ -11,6 +11,8 @@ import { BinSponsor } from "./utils/BinSponsor.sol";
 import { EtherFiLiquidModule } from "../src/modules/etherfi/EtherFiLiquidModule.sol";
 import { OpenOceanSwapModule } from "../src/modules/openocean-swap/OpenOceanSwapModule.sol";
 import { Utils } from "./utils/Utils.sol";
+import { UUPSProxy } from "../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../src/interfaces/IEtherFiDataProvider.sol";
 
 
 contract UpgradeLiquidWithdrawals is Utils {
@@ -105,7 +107,7 @@ contract UpgradeLiquidWithdrawals is Utils {
     }
 
     function _deploySwapModule(address dataProvider) internal {
-        openOceanSwapModule = new OpenOceanSwapModule(openOceanSwapRouter, dataProvider);
+        openOceanSwapModule = OpenOceanSwapModule(address(new UUPSProxy(address(new OpenOceanSwapModule(openOceanSwapRouter, dataProvider)), abi.encodeCall(OpenOceanSwapModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry()))))));
         emit SwapModuleDeployed(address(openOceanSwapModule));
     }
 
@@ -124,7 +126,7 @@ contract UpgradeLiquidWithdrawals is Utils {
         tellers[3] = eUsdTeller;
         tellers[4] = ebtcTeller;
 
-        liquidModule = new EtherFiLiquidModule(assets, tellers, dataProvider, weth);
+        liquidModule = EtherFiLiquidModule(address(new UUPSProxy(address(new EtherFiLiquidModule(dataProvider, weth)), abi.encodeCall(EtherFiLiquidModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry()), assets, tellers)))));
 
         emit LiquidModuleDeployed(address(liquidModule));
 

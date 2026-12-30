@@ -48,7 +48,7 @@ contract VerifyBeHYPEStakeModuleBytecode is Script, ContractCodeChecker, Utils {
         console2.log("beHYPE:", beHYPE);
         console2.log("");
 
-        address local = address(new BeHYPEStakeModule(dp, l2BeHypeStaker, whype, beHYPE, REFUND_GAS_LIMIT));
+        address local = address(new BeHYPEStakeModule(dp, l2BeHypeStaker, whype, beHYPE));
         verifyContractByteCodeMatch(onchain, local);
 
         console2.log("\n==========================================");

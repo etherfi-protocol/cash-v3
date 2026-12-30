@@ -60,7 +60,7 @@ contract SafeWethAndErc1271Test is SafeTestSetup {
         assertEq(IERC20(weth).balanceOf(address(safe)), 0);
     }
 
-    /// @dev WETH9 unwraps on a 2300-gas stipend, far too little to re-wrap — AaveV3Module's ETH paths would revert.
+    /// @dev WETH9 unwraps on a 2300-gas stipend, far too little to re-wrap, so an unwrap would revert.
     function test_receive_skipsWethSoUnwrapDoesNotRevert() public {
         deal(weth, address(safe), 2 ether);
 
@@ -189,7 +189,7 @@ contract SafeWethAndErc1271Test is SafeTestSetup {
     /// @dev A pause turns wrapping off, it does not reject the transfer. Reverting here would brick
     ///      incoming ETH on every safe at once; passing through restores the exact pre-upgrade behaviour.
     function test_receive_passesThroughWhenPaused() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         dataProvider.pause();
 
         (bool ok,) = address(safe).call{ value: 1 ether }("");
@@ -203,7 +203,7 @@ contract SafeWethAndErc1271Test is SafeTestSetup {
     function test_wrapEth_revertsWhenPaused() public {
         deal(address(safe), 1 ether);
 
-        vm.prank(pauser);
+        vm.prank(unpauser);
         dataProvider.pause();
 
         vm.expectRevert(EtherFiSafeErrors.EthWrapPaused.selector);
@@ -211,7 +211,7 @@ contract SafeWethAndErc1271Test is SafeTestSetup {
     }
 
     function test_wrapEth_sweepsWhatThePauseLetByAfterUnpause() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         dataProvider.pause();
 
         (bool ok,) = address(safe).call{ value: 1 ether }("");

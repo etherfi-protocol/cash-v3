@@ -617,20 +617,7 @@ contract CashModuleCore is CashModuleStorageContract {
      * @custom:throws If the address is not a valid EtherFi Safe
      */
     function getPendingWithdrawalAmount(address safe, address token) public view onlyEtherFiSafe(safe) returns (uint256) {
-        WithdrawalRequest memory withdrawalRequest = _getCashModuleStorage().safeCashConfig[safe].pendingWithdrawalRequest;
-        uint256 len = withdrawalRequest.tokens.length;
-        uint256 tokenIndex = len;
-        for (uint256 i = 0; i < len;) {
-            if (withdrawalRequest.tokens[i] == token) {
-                tokenIndex = i;
-                break;
-            }
-            unchecked {
-                ++i;
-            }
-        }
-
-        return tokenIndex != len ? withdrawalRequest.amounts[tokenIndex] : 0;
+        return CashLendLib.pendingWithdrawalAmount(_getCashModuleStorage(), safe, token);
     }
 
     /**

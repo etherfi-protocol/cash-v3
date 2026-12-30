@@ -673,7 +673,7 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
      * @custom:throws CannotWithdrawZeroAmount If attempting to withdraw zero tokens or ETH
      * @custom:throws WithdrawFundsFailed If ETH transfer fails
      */
-    function transferFundsToRefundWallet(address asset, uint256 amount) external nonReentrant onlyRole(SETTLEMENT_DISPATCHER_BRIDGER_ROLE) {
+    function transferFundsToRefundWallet(address asset, uint256 amount) external nonReentrant whenNotPaused onlyRole(SETTLEMENT_DISPATCHER_BRIDGER_ROLE) {
         if (!_getSettlementDispatcherV2Storage().refundTransferAllowed[asset]) revert RefundTransferNotAllowed();
         address refundWallet = getRefundWallet();
         if (refundWallet == address(0)) revert RefundWalletNotSet();

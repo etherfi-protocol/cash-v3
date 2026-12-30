@@ -7,6 +7,8 @@ import { BeHYPEStakeModule } from "../../src/modules/hype/BeHYPEStakeModule.sol"
 import { EtherFiDataProvider } from "../../src/data-provider/EtherFiDataProvider.sol";
 import { GnosisHelpers } from "../utils/GnosisHelpers.sol";
 import { Utils } from "../utils/Utils.sol";
+import { UUPSProxy } from "../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../src/interfaces/IEtherFiDataProvider.sol";
 
 /**
  * @notice Deploys BeHYPEStakeModule for the current chain. Reads `wHYPE`, `beHYPE`,
@@ -63,13 +65,7 @@ contract DeployBeHYPEStakeModule is GnosisHelpers, Utils {
 
         vm.startBroadcast(deployerPrivateKey);
 
-        beHypeStakeModule = new BeHYPEStakeModule(
-            dataProvider,
-            l2BeHypeStaker,
-            whypeToken,
-            beHypeToken,
-            refundGasLimit
-        );
+        beHypeStakeModule = BeHYPEStakeModule(address(new UUPSProxy(address(new BeHYPEStakeModule(dataProvider, l2BeHypeStaker, whypeToken, beHypeToken)), abi.encodeCall(BeHYPEStakeModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry()), refundGasLimit)))));
 
         vm.stopBroadcast();
     }

@@ -84,7 +84,7 @@ contract DeployCCTPModuleRegatedOPDev is Utils {
         CCTPModule.AssetConfig[] memory cfgs = new CCTPModule.AssetConfig[](1);
         cfgs[0] = CCTPModule.AssetConfig({ tokenMessenger: TOKEN_MESSENGER, maxFeeBps: MAX_FEE_BPS, providerFeeBps: PROVIDER_FEE_BPS });
 
-        address deployed = DEPLOYER.deploy(salt, abi.encodePacked(type(CCTPModule).creationCode, abi.encode(assets, cfgs, DATA_PROVIDER)));
+        address deployed = DEPLOYER.deploy(salt, abi.encodePacked(type(CCTPModule).creationCode, abi.encode(DATA_PROVIDER)));
         require(deployed == predicted, "CCTPModule deployed off the predicted address");
         console2.log("  [OK] deployed CCTPModule at", deployed);
         return CCTPModule(deployed);

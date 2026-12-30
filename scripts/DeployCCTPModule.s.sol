@@ -50,7 +50,7 @@ contract DeployCCTPModule is EtherFiDeployerHelper {
         });
 
         vm.startBroadcast(deployerPk);
-        address module = _create3(SALT, type(CCTPModule).creationCode, abi.encode(assets, cfgs, dataProvider));
+        address module = _create3(SALT, type(CCTPModule).creationCode, abi.encode(dataProvider));
         vm.stopBroadcast();
 
         require(module == EXPECTED_MODULE, "module did not land at the pinned address");

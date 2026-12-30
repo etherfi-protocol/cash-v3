@@ -199,7 +199,7 @@ contract DeployOptimismDevModules is Utils {
         liquidTellers[3] = ebtcTeller;
 
         d.liquidModule = deployCreate3(
-            abi.encodePacked(type(EtherFiLiquidModule).creationCode, abi.encode(liquidAssets, liquidTellers, d.dataProvider, weth)),
+            abi.encodePacked(type(EtherFiLiquidModule).creationCode, abi.encode(d.dataProvider, weth)),
             SALT_LIQUID_MODULE
         );
         console.log("  EtherFiLiquidModule:", d.liquidModule);
@@ -212,7 +212,7 @@ contract DeployOptimismDevModules is Utils {
         referrerTellers[0] = sethfiTeller;
 
         d.liquidModuleReferrer = deployCreate3(
-            abi.encodePacked(type(EtherFiLiquidModuleWithReferrer).creationCode, abi.encode(referrerAssets, referrerTellers, d.dataProvider, weth)),
+            abi.encodePacked(type(EtherFiLiquidModuleWithReferrer).creationCode, abi.encode(d.dataProvider, weth)),
             SALT_LIQUID_MODULE_REFERRER
         );
 
@@ -239,7 +239,7 @@ contract DeployOptimismDevModules is Utils {
         stargateConfigs[1] = StargateModule.AssetConfig({isOFT: true, pool: weETH});
 
         d.stargateModule = deployCreate3(
-            abi.encodePacked(type(StargateModule).creationCode, abi.encode(stargateAssets, stargateConfigs, d.dataProvider)),
+            abi.encodePacked(type(StargateModule).creationCode, abi.encode(d.dataProvider)),
             SALT_STARGATE_MODULE
         );
         console.log("  StargateModule:", d.stargateModule);

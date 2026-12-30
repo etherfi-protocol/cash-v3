@@ -8,6 +8,8 @@ import { IMidasVault } from "../../../../../src/interfaces/IMidasVault.sol";
 import { MockERC20 } from "../../../../../src/mocks/MockERC20.sol";
 import { MidasModule } from "../../../../../src/modules/midas/MidasModule.sol";
 import { CashGatewayTestSetup } from "./CashGatewayTestSetup.t.sol";
+import { UUPSProxy } from "../../../../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../../../../src/interfaces/IEtherFiDataProvider.sol";
 
 /// @dev Midas vault stub (deposit + redemption in one): depositInstant pulls the approved asset and mints the
 ///      18-decimal midas token; redeemRequest escrows the midas token and returns nothing (async redemption on
@@ -64,7 +66,7 @@ contract MidasGatewayTest is CashGatewayTestSetup {
         address[] memory midasTokens = _addr1(address(midasToken));
         address[] memory depositVaults = _addr1(address(vault));
         address[] memory redemptionVaults = _addr1(address(vault));
-        midasModule = new MidasModule(address(dataProvider), midasTokens, depositVaults, redemptionVaults);
+        midasModule = MidasModule(address(new UUPSProxy(address(new MidasModule(address(dataProvider))), abi.encodeCall(MidasModule.initialize, (address(IEtherFiDataProvider(address(dataProvider)).roleRegistry()), midasTokens, depositVaults, redemptionVaults)))));
         _enableModule(address(midasModule));
 
         vm.startPrank(owner);

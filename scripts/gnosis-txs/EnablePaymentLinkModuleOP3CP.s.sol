@@ -158,7 +158,7 @@ contract EnablePaymentLinkModuleOP3CP is PaymentLinkConfig, GnosisHelpers {
 
         // Emergency stop is available from the moment the module goes live.
         require(s.roleRegistry.hasRole(s.roleRegistry.PAUSER(), PROD_SAFE), "Safe lacks PAUSER - do not enable without an emergency stop");
-        require(s.roleRegistry.hasRole(s.roleRegistry.UNPAUSER(), PROD_SAFE), "Safe lacks UNPAUSER");
+        require(s.roleRegistry.hasRole(keccak256("UNPAUSER"), PROD_SAFE), "Safe lacks UNPAUSER");
     }
 
     // ── Bundle construction ───────────────────────────────────────────────────────

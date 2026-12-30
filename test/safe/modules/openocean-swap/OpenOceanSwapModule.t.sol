@@ -12,6 +12,8 @@ import { OpenOceanSwapModule, ModuleBase, ModuleCheckBalance } from "../../../..
 import { ArrayDeDupLib, EtherFiDataProvider, EtherFiSafe, EtherFiSafeErrors, SafeTestSetup, IDebtManager } from "../../SafeTestSetup.t.sol";
 import { EtherFiSafeErrors } from "../../../../src/safe/EtherFiSafeErrors.sol";
 import { CashVerificationLib } from "../../../../src/libraries/CashVerificationLib.sol";
+import { UUPSProxy } from "../../../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../../../src/interfaces/IEtherFiDataProvider.sol";
 
 contract CallbackOpenOceanRouter {
     ICashModule internal immutable cashModule;
@@ -43,7 +45,7 @@ contract OpenOceanSwapModuleTest is SafeTestSetup {
     function setUp() public override {
         super.setUp();
 
-        openOceanSwapModule = new OpenOceanSwapModule(openOceanSwapRouter, address(dataProvider));
+        openOceanSwapModule = OpenOceanSwapModule(address(new UUPSProxy(address(new OpenOceanSwapModule(openOceanSwapRouter, address(dataProvider))), abi.encodeCall(OpenOceanSwapModule.initialize, (address(IEtherFiDataProvider(address(dataProvider)).roleRegistry()))))));
 
         address[] memory modules = new address[](1);
         modules[0] = address(openOceanSwapModule);
@@ -227,7 +229,7 @@ contract OpenOceanSwapModuleTest is SafeTestSetup {
 
     function test_swap_revertsWhenCallbackCreatesUnderBackedHold() public {
         CallbackOpenOceanRouter callbackRouter = new CallbackOpenOceanRouter(cashModule);
-        OpenOceanSwapModule callbackModule = new OpenOceanSwapModule(address(callbackRouter), address(dataProvider));
+        OpenOceanSwapModule callbackModule = OpenOceanSwapModule(address(new UUPSProxy(address(new OpenOceanSwapModule(address(callbackRouter), address(dataProvider))), abi.encodeCall(OpenOceanSwapModule.initialize, (address(roleRegistry))))));
 
         address[] memory modules = new address[](2);
         modules[0] = address(callbackModule);

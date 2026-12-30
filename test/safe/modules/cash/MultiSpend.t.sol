@@ -525,7 +525,7 @@ contract CashModuleMultiSpendTest is CashModuleTestSetup {
         spendAmounts[1] = weETHAmountInUsd;
         
         // Pause the contract
-        vm.prank(pauser);
+        vm.prank(unpauser);
         UpgradeableProxy(address(cashModule)).pause();
 
         Cashback[] memory cashbacks = new Cashback[](1);

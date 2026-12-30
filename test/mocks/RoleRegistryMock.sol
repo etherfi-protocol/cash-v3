@@ -3,27 +3,27 @@ pragma solidity ^0.8.28;
 
 /**
  * @title RoleRegistryMock
- * @notice Minimal stub of `IRoleRegistry` exposing only the `onlyPauser` / `onlyUnpauser`
+ * @notice Minimal stub of `IRoleRegistry` exposing only the `onlyTimedPauser` / `onlyPauseAdmin`
  *         checks consumed by `AssetRecoveryDispatcher` and `AssetRecoveryModule`. Hard-codes a single
- *         authorized pauser and unpauser set at construction.
+ *         timed pauser and a single pause admin set at construction.
  */
 contract RoleRegistryMock {
-    address public pauser;
-    address public unpauser;
+    address public timedPauser;
+    address public pauseAdmin;
 
-    error NotPauser();
-    error NotUnpauser();
+    error NotTimedPauser();
+    error NotPauseAdmin();
 
-    constructor(address _pauser, address _unpauser) {
-        pauser = _pauser;
-        unpauser = _unpauser;
+    constructor(address _timedPauser, address _pauseAdmin) {
+        timedPauser = _timedPauser;
+        pauseAdmin = _pauseAdmin;
     }
 
-    function onlyPauser(address account) external view {
-        if (account != pauser) revert NotPauser();
+    function onlyTimedPauser(address account) external view {
+        if (account != timedPauser) revert NotTimedPauser();
     }
 
-    function onlyUnpauser(address account) external view {
-        if (account != unpauser) revert NotUnpauser();
+    function onlyPauseAdmin(address account) external view {
+        if (account != pauseAdmin) revert NotPauseAdmin();
     }
 }

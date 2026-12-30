@@ -98,6 +98,11 @@ contract CashLens is UpgradeableProxy, Constants {
         return cashModule.getLendGateway();
     }
 
+    /// @dev One shared lookup keeps the bytecode inside the EIP-170 size limit
+    function _priceProvider() private view returns (IPriceProvider) {
+        return IPriceProvider(dataProvider.getPriceProvider());
+    }
+
     /**
      * @notice Gets the currently applicable spending limit for a safe
      * @dev Returns the spending limit considering current time and renewal logic
@@ -208,7 +213,7 @@ contract CashLens is UpgradeableProxy, Constants {
     function _creditCheck(address safe, address token, uint256 totalSpendingInUsd) internal view returns (bool, string memory) {
         // Token gate, reserve liquidity, and the health-factor-floor-buffered borrowing power live in the
         // linked LendSourcingLib (code size); see creditCheck there for the quote-vs-execution contract.
-        return LendSourcingLib.creditCheck(cashModule.getLendGateway(), IPriceProvider(dataProvider.getPriceProvider()), safe, token, totalSpendingInUsd);
+        return LendSourcingLib.creditCheck(gateway(), _priceProvider(), safe, token, totalSpendingInUsd);
     }
 
     /// @notice Debit mode check: each token's spendable amount must cover its share of the spend, threading the borrowing headroom across tokens
@@ -226,7 +231,7 @@ contract CashLens is UpgradeableProxy, Constants {
                 return (false, "Not a supported spend token");
             }
 
-            v.needed = LendSourcingLib.fromUsd(IPriceProvider(dataProvider.getPriceProvider()), token, amountsInUsd[i]);
+            v.needed = LendSourcingLib.fromUsd(_priceProvider(), token, amountsInUsd[i]);
             // The sourcing gate and its decline reasons (including the Lend-liquidity attribution) live in the
             // linked LendSourcingLib (code size); on success it returns the loose balance net of the pending
             // reservation for the headroom accounting below.
@@ -267,7 +272,7 @@ contract CashLens is UpgradeableProxy, Constants {
      *   - incomingModeStartTime: Timestamp when Credit mode takes effect
      */
     function getSafeCashData(address safe, address[] memory debtServiceTokenPreference) external view returns (SafeCashData memory) {
-        IPriceProvider priceProvider = IPriceProvider(dataProvider.getPriceProvider());
+        IPriceProvider priceProvider = _priceProvider();
         SafeData memory safeData = cashModule.getData(safe);
 
         SafeCashData memory data;
@@ -383,7 +388,7 @@ contract CashLens is UpgradeableProxy, Constants {
 
             spendableAmounts[i] = spendable;
             if (spendable > 0) {
-                amountsInUsd[i] = LendSourcingLib.toUsd(IPriceProvider(dataProvider.getPriceProvider()), token, spendable);
+                amountsInUsd[i] = LendSourcingLib.toUsd(_priceProvider(), token, spendable);
                 totalSpendableInUsd += amountsInUsd[i];
             }
 
@@ -410,7 +415,7 @@ contract CashLens is UpgradeableProxy, Constants {
 
         // Floor-buffered borrowing power bounded by reserve liquidity; lives in the linked
         // LendSourcingLib (code size), matching _creditCheck's gates
-        return LendSourcingLib.maxSpendCredit(cashModule.getLendGateway(), IPriceProvider(dataProvider.getPriceProvider()), safe);
+        return LendSourcingLib.maxSpendCredit(gateway(), _priceProvider(), safe);
     }
 
     /**
@@ -564,8 +569,8 @@ contract CashLens is UpgradeableProxy, Constants {
     ///         the idle part's total USD value (6 decimals) so getSafeCashData can extend the gateway's
     ///         Aave-priced collateral aggregate in the same scale.
     function _collateralBalances(address safe, address[] memory tokens, SafeData memory safeData) internal view returns (IDebtManager.TokenData[] memory, uint256) {
-        ILendGateway lendGateway = cashModule.getLendGateway();
-        IPriceProvider priceProvider = IPriceProvider(dataProvider.getPriceProvider());
+        ILendGateway lendGateway = gateway();
+        IPriceProvider priceProvider = _priceProvider();
         IDebtManager.TokenData[] memory out = new IDebtManager.TokenData[](tokens.length);
         uint256 idleUsd = 0;
         uint256 m = 0;
@@ -600,7 +605,7 @@ contract CashLens is UpgradeableProxy, Constants {
 
     /// @notice Per-token debt in the Safe's Aave account, skipping zero balances
     function _debtBalances(address safe, address[] memory tokens) internal view returns (IDebtManager.TokenData[] memory) {
-        ILendGateway lendGateway = cashModule.getLendGateway();
+        ILendGateway lendGateway = gateway();
         IDebtManager.TokenData[] memory out = new IDebtManager.TokenData[](tokens.length);
         uint256 m = 0;
         for (uint256 i = 0; i < tokens.length;) {

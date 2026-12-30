@@ -38,7 +38,7 @@ contract VerifyTradingSafeLiquidDepositModuleProd is Script, TradingAccountCreat
         liquidAssets[0] = LIQUID_BTC;
         address[] memory tellers = new address[](1);
         tellers[0] = LIQUID_BTC_TELLER;
-        requireExactCodeMatch("TradingSafeLiquidDepositModule", module, address(new TradingSafeLiquidDepositModule(liquidAssets, tellers, dataProvider)));
+        requireExactCodeMatch("TradingSafeLiquidDepositModule", module, address(new TradingSafeLiquidDepositModule(dataProvider)));
 
         TradingSafeLiquidDepositModule deployed = TradingSafeLiquidDepositModule(module);
         require(address(deployed.etherFiDataProvider()) == dataProvider, "data provider mismatch");

@@ -3,18 +3,17 @@ pragma solidity ^0.8.28;
 
 import { IERC20, SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
-import { ReentrancyGuardTransient } from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 
 import { ModuleBase } from "../ModuleBase.sol";
+import { UpgradeableProxy } from "../../utils/UpgradeableProxy.sol";
 import { ModuleCheckBalance } from "../ModuleCheckBalance.sol";
 import { IEtherFiSafe } from "../../interfaces/IEtherFiSafe.sol";
-import { IRoleRegistry } from "../../interfaces/IRoleRegistry.sol";
 import { WithdrawalRequest, SafeData } from "../../interfaces/ICashModule.sol";
 import { IBridgeModule } from "../../interfaces/IBridgeModule.sol";
 import { INttManager } from "../../interfaces/INTTManager.sol";
 
-contract WormholeModule is ModuleBase, ModuleCheckBalance, ReentrancyGuardTransient, IBridgeModule {
+contract WormholeModule is ModuleBase, ModuleCheckBalance, UpgradeableProxy, IBridgeModule {
     using MessageHashUtils for bytes32;
     using SafeERC20 for IERC20;
     using Math for uint256;
@@ -69,8 +68,6 @@ contract WormholeModule is ModuleBase, ModuleCheckBalance, ReentrancyGuardTransi
     /// @notice Error for Insufficient amount of asset in the safe
     error InsufficientAmount();
     
-    /// @notice Error for Unauthorized access
-    error Unauthorized();
     
     /// @notice Error for Invalid signatures
     error InvalidSignatures();
@@ -134,12 +131,21 @@ contract WormholeModule is ModuleBase, ModuleCheckBalance, ReentrancyGuardTransi
 
 
     /**
-     * @notice Constructor for WormholeModule
-     * @param _assets Array of asset addresses to configure
-     * @param _assetConfigs Array of corresponding asset configurations
+     * @notice Sets the immutable references on the implementation
      * @param _etherFiDataProvider Address of the EtherFi data provider
      */
-    constructor(address[] memory _assets, AssetConfig[] memory _assetConfigs, address _etherFiDataProvider) ModuleBase(_etherFiDataProvider) ModuleCheckBalance(_etherFiDataProvider) {
+    constructor(address _etherFiDataProvider) ModuleBase(_etherFiDataProvider) ModuleCheckBalance(_etherFiDataProvider) {
+        _disableInitializers();
+    }
+
+    /**
+     * @notice Sets up the proxy with the role registry and an initial set of asset configurations
+     * @param _roleRegistry Address of the role registry contract
+     * @param _assets Array of asset addresses to configure
+     * @param _assetConfigs Array of corresponding asset configurations
+     */
+    function initialize(address _roleRegistry, address[] memory _assets, AssetConfig[] memory _assetConfigs) external initializer {
+        __UpgradeableProxy_init(_roleRegistry);
         _setAssetConfigs(_assets, _assetConfigs);
     }
 
@@ -159,8 +165,7 @@ contract WormholeModule is ModuleBase, ModuleCheckBalance, ReentrancyGuardTransi
      * @custom:throws OnlyAdminTimelock if the caller does not have ADMIN_TIMELOCK_ROLE
      */
     function setAssetConfig(address[] memory assets, AssetConfig[] memory assetConfigs) external {
-        IRoleRegistry roleRegistry = IRoleRegistry(etherFiDataProvider.roleRegistry());
-        roleRegistry.onlyAdminTimelock(msg.sender);
+        roleRegistry().onlyAdminTimelock(msg.sender);
 
         _setAssetConfigs(assets, assetConfigs);
     }

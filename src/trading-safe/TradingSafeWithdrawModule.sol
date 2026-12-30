@@ -3,13 +3,12 @@ pragma solidity 0.8.28;
 
 import { IERC20 } from "@openzeppelin/contracts/interfaces/IERC20.sol";
 import { IERC4626 } from "@openzeppelin/contracts/interfaces/IERC4626.sol";
-import { Pausable } from "@openzeppelin/contracts/utils/Pausable.sol";
 import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/MessageHashUtils.sol";
 
 import { IEtherFiSafe } from "../interfaces/IEtherFiSafe.sol";
-import { IRoleRegistry } from "../interfaces/IRoleRegistry.sol";
 import { ITradingSafeWithdrawModule, Withdrawal } from "../interfaces/ITradingSafeWithdrawModule.sol";
 import { ModuleBase } from "../modules/ModuleBase.sol";
+import { UpgradeableProxy } from "../utils/UpgradeableProxy.sol";
 
 /**
  * @title TradingSafeWithdrawModule
@@ -33,13 +32,24 @@ import { ModuleBase } from "../modules/ModuleBase.sol";
  *      permissionless. Replay protection is the safe nonce; a signed `deadline` stops a stashed
  *      signature from being replayed against a future deposit of the same token.
  */
-contract TradingSafeWithdrawModule is ITradingSafeWithdrawModule, ModuleBase, Pausable {
+contract TradingSafeWithdrawModule is ITradingSafeWithdrawModule, ModuleBase, UpgradeableProxy {
     using MessageHashUtils for bytes32;
 
     /// @dev Domain-separator-style prefix for the digest the owners sign.
     bytes32 private constant WITHDRAW_SIG = keccak256("TradingSafeWithdrawModule.withdraw");
 
-    constructor(address _dataProvider) ModuleBase(_dataProvider) { }
+    /// @custom:oz-upgrades-unsafe-allow constructor
+    constructor(address _dataProvider) ModuleBase(_dataProvider) {
+        _disableInitializers();
+    }
+
+    /**
+     * @notice Sets up the proxy with the role registry that gates upgrades and pause calls
+     * @param _roleRegistry Address of the role registry contract
+     */
+    function initialize(address _roleRegistry) external initializer {
+        __UpgradeableProxy_init(_roleRegistry);
+    }
 
     function setupModule(bytes calldata) external override { }
 
@@ -166,21 +176,5 @@ contract TradingSafeWithdrawModule is ITradingSafeWithdrawModule, ModuleBase, Pa
     ///      `_verifyWithdrawSignatures` to keep the signing frame's stack shallow.
     function _withdrawDigest(address safe, bytes32 requestHash, address recipient, uint256 deadline, uint256 nonce) private view returns (bytes32) {
         return keccak256(abi.encodePacked(WITHDRAW_SIG, block.chainid, address(this), nonce, safe, requestHash, recipient, deadline)).toEthSignedMessageHash();
-    }
-
-    /// @notice Pause new withdrawals. PAUSER role only.
-    function pause() external {
-        _roleRegistry().onlyPauser(msg.sender);
-        _pause();
-    }
-
-    /// @notice Unpause withdrawals. UNPAUSER role only.
-    function unpause() external {
-        _roleRegistry().onlyUnpauser(msg.sender);
-        _unpause();
-    }
-
-    function _roleRegistry() internal view returns (IRoleRegistry) {
-        return IRoleRegistry(etherFiDataProvider.roleRegistry());
     }
 }

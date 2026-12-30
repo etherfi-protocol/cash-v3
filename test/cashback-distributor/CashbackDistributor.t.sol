@@ -66,8 +66,8 @@ contract CashbackDistributorTest is Test {
         distributor = CashbackDistributor(address(new UUPSProxy(distributorImpl, abi.encodeWithSelector(CashbackDistributor.initialize.selector, address(roleRegistry), address(0)))));
 
         roleRegistry.grantRole(distributor.CASHBACK_DISTRIBUTOR_ROLE(), payoutWallet);
-        roleRegistry.grantRole(roleRegistry.PAUSER(), pauser);
-        roleRegistry.grantRole(roleRegistry.UNPAUSER(), unpauser);
+        roleRegistry.grantRole(roleRegistry.TIMED_PAUSER(), pauser);
+        roleRegistry.grantRole(roleRegistry.PAUSE_ADMIN(), unpauser);
         vm.stopPrank();
 
         token = new MockERC20("Mock USD", "mUSD", 6);
@@ -210,7 +210,7 @@ contract CashbackDistributorTest is Test {
     // --- award: pause gate ---
 
     function test_award_revertsWhenPaused() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         distributor.pause();
 
         vm.expectRevert(Pausable.EnforcedPause.selector);
@@ -221,7 +221,7 @@ contract CashbackDistributorTest is Test {
     function test_award_succeedsAfterUnpause() public {
         _fundContract(token, 100e6);
 
-        vm.prank(pauser);
+        vm.prank(unpauser);
         distributor.pause();
 
         vm.prank(unpauser);
@@ -360,7 +360,7 @@ contract CashbackDistributorTest is Test {
     // --- awardBatch: pause gate ---
 
     function test_awardBatch_revertsWhenPaused() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         distributor.pause();
 
         bytes32[] memory claimIds = new bytes32[](1);
@@ -380,7 +380,7 @@ contract CashbackDistributorTest is Test {
     function test_awardBatch_succeedsAfterUnpause() public {
         _fundContract(token, 10e6);
 
-        vm.prank(pauser);
+        vm.prank(unpauser);
         distributor.pause();
 
         vm.prank(unpauser);
@@ -918,7 +918,7 @@ contract CashbackDistributorTest is Test {
         _setTeller();
         _fundContract(ethfi, 100 ether);
 
-        vm.prank(pauser);
+        vm.prank(unpauser);
         distributor.pause();
 
         vm.expectRevert(Pausable.EnforcedPause.selector);
@@ -930,7 +930,7 @@ contract CashbackDistributorTest is Test {
         _setTeller();
         _fundContract(ethfi, 100 ether);
 
-        vm.prank(pauser);
+        vm.prank(unpauser);
         distributor.pause();
 
         vm.prank(unpauser);
@@ -1114,7 +1114,7 @@ contract CashbackDistributorTest is Test {
         _setTeller();
         _fundContract(ethfi, 60 ether);
 
-        vm.prank(pauser);
+        vm.prank(unpauser);
         distributor.pause();
 
         (bytes32[] memory claimIds, address[] memory recipients, uint256[] memory amounts, uint256[] memory minShares) = _stakedBatch();

@@ -228,7 +228,7 @@ contract StockUnwrapperTest is SafeTestSetup {
     // ---- pause / rescue / config ----
 
     function test_lzCompose_revertsWhenPaused() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         unwrapper.pause();
         bytes memory message = _message(AMOUNT, AMOUNT, block.timestamp + 1 hours);
         vm.prank(lzEndpoint);

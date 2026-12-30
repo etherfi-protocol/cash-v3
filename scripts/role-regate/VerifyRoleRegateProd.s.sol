@@ -55,7 +55,7 @@ contract VerifyRoleRegateProd is EtherFiDeployerHelper, ContractCodeChecker, Rol
         requireCodeMatchAllowingAddressEmbeds("LiquidUSDLiquifierOPImpl", NEW_LIQUIFIER_IMPL, address(new LiquidUSDLiquifierOPModule(DEBT_MANAGER, OP_DATA_PROVIDER)));
         requireExactCodeMatch("FraxModule", NEW_FRAX, address(new FraxModule(OP_DATA_PROVIDER, FRAXUSD, FRAX_CUSTODIAN, FRAX_REMOTE_HOP)));
         (address[] memory tokens, address[] memory deposits, address[] memory redemptions) = _midasArgs();
-        requireExactCodeMatch("MidasModule", NEW_MIDAS, address(new MidasModule(OP_DATA_PROVIDER, tokens, deposits, redemptions)));
+        requireExactCodeMatch("MidasModule", NEW_MIDAS, address(new MidasModule(OP_DATA_PROVIDER)));
 
         console2.log("  rollout: data provider on the new impl:", _impl(OP_DATA_PROVIDER) == OP_DP_IMPL);
         console2.log("  rollout: CashModule on the new setters:", CashModuleCore(CASH_MODULE).getCashModuleSetters() == NEW_SETTERS);
@@ -75,7 +75,7 @@ contract VerifyRoleRegateProd is EtherFiDeployerHelper, ContractCodeChecker, Rol
         require(_predictAddress(DEPOSIT_SALT) == NEW_DEPOSIT_MODULE, "unexpected TradingSafeLiquidDepositModule address");
         requireCodeMatchAllowingAddressEmbeds("TradingEtherFiDataProviderImpl", ETH_DP_IMPL, address(new EtherFiDataProvider()));
         (address[] memory assets, address[] memory tellers) = _depositArgs();
-        requireExactCodeMatch("TradingSafeLiquidDepositModule", NEW_DEPOSIT_MODULE, address(new TradingSafeLiquidDepositModule(assets, tellers, ETH_DATA_PROVIDER)));
+        requireExactCodeMatch("TradingSafeLiquidDepositModule", NEW_DEPOSIT_MODULE, address(new TradingSafeLiquidDepositModule(ETH_DATA_PROVIDER)));
 
         console2.log("  rollout: trading data provider on the new impl:", _impl(ETH_DATA_PROVIDER) == ETH_DP_IMPL);
         console2.log("  rollout: new deposit module is a default module:", EtherFiDataProvider(ETH_DATA_PROVIDER).isDefaultModule(NEW_DEPOSIT_MODULE));

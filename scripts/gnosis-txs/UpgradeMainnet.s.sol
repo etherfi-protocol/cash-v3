@@ -18,6 +18,8 @@ import { IDebtManager } from "../../src/interfaces/IDebtManager.sol";
 import { IRoleRegistry } from "../../src/interfaces/IRoleRegistry.sol";
 import { GnosisHelpers } from "../utils/GnosisHelpers.sol";
 import { Utils } from "../utils/Utils.sol";
+import { UUPSProxy } from "../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../src/interfaces/IEtherFiDataProvider.sol";
 
 contract UpgradeMainnet is GnosisHelpers, Utils {
     address cashControllerSafe = 0xA6cf33124cb342D1c604cAC87986B965F428AAC4;
@@ -123,7 +125,7 @@ contract UpgradeMainnet is GnosisHelpers, Utils {
         cashEventEmitterImpl = address(new CashEventEmitter(cashModule));
         priceProviderImpl = address(new PriceProvider());
 
-        openOceanSwapModule = address(new OpenOceanSwapModule(openOceanSwapRouter, dataProvider));
+        openOceanSwapModule = address(OpenOceanSwapModule(address(new UUPSProxy(address(new OpenOceanSwapModule(openOceanSwapRouter, dataProvider)), abi.encodeCall(OpenOceanSwapModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry())))))));
 
         string memory txs = _getGnosisHeader(chainId, addressToHex(cashControllerSafe));
         

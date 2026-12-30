@@ -6,6 +6,8 @@ import { MessageHashUtils } from "@openzeppelin/contracts/utils/cryptography/Mes
 import { WithdrawalRequest } from "../../../../../src/interfaces/ICashModule.sol";
 import { StargateModule } from "../../../../../src/modules/stargate/StargateModule.sol";
 import { CashGatewayTestSetup } from "./CashGatewayTestSetup.t.sol";
+import { UUPSProxy } from "../../../../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../../../../src/interfaces/IEtherFiDataProvider.sol";
 
 /**
  * @title StargateGatewayTest
@@ -33,7 +35,7 @@ contract StargateGatewayTest is CashGatewayTestSetup {
         StargateModule.AssetConfig[] memory assetConfigs = new StargateModule.AssetConfig[](1);
         assetConfigs[0] = StargateModule.AssetConfig({ isOFT: false, pool: chainConfig.stargateUsdcPool });
 
-        stargateModule = new StargateModule(assets, assetConfigs, address(dataProvider));
+        stargateModule = StargateModule(payable(address(new UUPSProxy(address(new StargateModule(address(dataProvider))), abi.encodeCall(StargateModule.initialize, (address(IEtherFiDataProvider(address(dataProvider)).roleRegistry()), assets, assetConfigs))))));
         _enableModule(address(stargateModule));
 
         // The bridge request creates a Cash withdrawal on the module's behalf, so it must be allowed to do so.

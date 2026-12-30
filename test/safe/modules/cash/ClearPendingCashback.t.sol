@@ -56,7 +56,7 @@ contract CashModuleClearPendingCashbackTest is CashModuleTestSetup {
         users[0] = user1;
         
         // Pause the contract
-        vm.prank(pauser);
+        vm.prank(unpauser);
         UpgradeableProxy(address(cashModule)).pause();
         
         // Call should revert when paused

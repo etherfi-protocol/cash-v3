@@ -8,6 +8,8 @@ import { IFraxCustodian } from "../../../../../src/interfaces/IFraxCustodian.sol
 import { MockERC20 } from "../../../../../src/mocks/MockERC20.sol";
 import { FraxModule } from "../../../../../src/modules/frax/FraxModule.sol";
 import { CashGatewayTestSetup } from "./CashGatewayTestSetup.t.sol";
+import { UUPSProxy } from "../../../../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../../../../src/interfaces/IEtherFiDataProvider.sol";
 
 /// @dev Custodian stub: deposit pulls the 6-decimal asset and mints 18-decimal fraxUSD 1:1e12; redeem burns
 ///      fraxUSD and returns the asset (pre-funded in setUp). Enough to drive the sandwich without the real
@@ -63,7 +65,7 @@ contract FraxGatewayTest is CashGatewayTestSetup {
         fraxusd.mint(address(custodian), 1_000_000e18);
         deal(address(usdc), address(custodian), 1_000_000e6);
 
-        fraxModule = new FraxModule(address(dataProvider), address(fraxusd), address(custodian), makeAddr("remoteHop"));
+        fraxModule = FraxModule(address(new UUPSProxy(address(new FraxModule(address(dataProvider), address(fraxusd), address(custodian), makeAddr("remoteHop"))), abi.encodeCall(FraxModule.initialize, (address(IEtherFiDataProvider(address(dataProvider)).roleRegistry()))))));
         _enableModule(address(fraxModule));
 
         vm.startPrank(owner);

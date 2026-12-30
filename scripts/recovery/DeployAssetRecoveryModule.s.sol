@@ -44,7 +44,7 @@ contract DeployAssetRecoveryModule is Utils, RecoveryDeployHelper {
         address module = _deployCreate3(
             abi.encodePacked(
                 type(AssetRecoveryModule).creationCode,
-                abi.encode(dataProvider, lzEndpoint, RecoveryDeployConfig.OPERATING_SAFE)
+                abi.encode(dataProvider, lzEndpoint)
             ),
             RecoveryDeployConfig.SALT_RECOVERY_MODULE
         );

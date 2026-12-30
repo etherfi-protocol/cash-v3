@@ -105,7 +105,8 @@ contract ErrorsTest is Test {
     error StablePriceCannotBeZero();
     error OnlyUpgrader();
     error OnlyPauser();
-    error OnlyUnpauser();
+    error OnlyTimedPauser();
+    error OnlyPauseAdmin();
     error InsufficientSigners();
     error EmptySigners();
     error InvalidOwnerAddress();
@@ -252,7 +253,8 @@ contract ErrorsTest is Test {
         emit log_named_bytes("StablePriceCannotBeZero", abi.encodePacked(StablePriceCannotBeZero.selector));
         emit log_named_bytes("OnlyUpgrader", abi.encodePacked(OnlyUpgrader.selector));
         emit log_named_bytes("OnlyPauser", abi.encodePacked(OnlyPauser.selector));
-        emit log_named_bytes("OnlyUnpauser", abi.encodePacked(OnlyUnpauser.selector));
+        emit log_named_bytes("OnlyTimedPauser", abi.encodePacked(OnlyTimedPauser.selector));
+        emit log_named_bytes("OnlyPauseAdmin", abi.encodePacked(OnlyPauseAdmin.selector));
         emit log_named_bytes("InsufficientSigners", abi.encodePacked(InsufficientSigners.selector));
         emit log_named_bytes("EmptySigners", abi.encodePacked(EmptySigners.selector));
         emit log_named_bytes("InvalidOwnerAddress", abi.encodePacked(InvalidOwnerAddress.selector));

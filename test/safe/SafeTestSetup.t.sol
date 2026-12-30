@@ -151,8 +151,8 @@ contract SafeTestSetup is Utils {
 
         address roleRegistryImpl = address(new RoleRegistry(address(dataProvider)));
         roleRegistry = RoleRegistry(address(new UUPSProxy(roleRegistryImpl, abi.encodeWithSelector(RoleRegistry.initialize.selector, owner))));
-        roleRegistry.grantRole(roleRegistry.PAUSER(), pauser);
-        roleRegistry.grantRole(roleRegistry.UNPAUSER(), unpauser);
+        roleRegistry.grantRole(roleRegistry.TIMED_PAUSER(), pauser);
+        roleRegistry.grantRole(roleRegistry.PAUSE_ADMIN(), unpauser);
 
         roleRegistry.grantRole(keccak256("ADMIN_ROLE"), owner);
         roleRegistry.grantRole(keccak256("ADMIN_TIMELOCK_ROLE"), owner);

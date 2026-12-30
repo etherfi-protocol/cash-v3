@@ -1,15 +1,13 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-import { Pausable } from "@openzeppelin/contracts/utils/Pausable.sol";
-import { Ownable } from "@openzeppelin/contracts/access/Ownable.sol";
-import { OAppSender, MessagingFee, MessagingReceipt } from "@layerzerolabs/oapp-evm/contracts/oapp/OAppSender.sol";
-import { OAppCore } from "@layerzerolabs/oapp-evm/contracts/oapp/OAppCore.sol";
+import { OAppSenderUpgradeable, MessagingFee, MessagingReceipt } from "@layerzerolabs/oapp-evm-upgradeable/contracts/oapp/OAppSenderUpgradeable.sol";
+import { OAppCoreUpgradeable } from "@layerzerolabs/oapp-evm-upgradeable/contracts/oapp/OAppCoreUpgradeable.sol";
 
 import { IEtherFiSafe } from "../../interfaces/IEtherFiSafe.sol";
 import { IAssetRecoveryModule } from "../../interfaces/IAssetRecoveryModule.sol";
-import { IRoleRegistry } from "../../interfaces/IRoleRegistry.sol";
 import { RecoveryMessageLib } from "../../libraries/RecoveryMessageLib.sol";
+import { UpgradeableProxy } from "../../utils/UpgradeableProxy.sol";
 import { ModuleBase } from "../ModuleBase.sol";
 
 /**
@@ -19,12 +17,18 @@ import { ModuleBase } from "../ModuleBase.sol";
  * @dev Owners sign and dispatch the LayerZero v2 message in a single call. Amount is not signed;
  *      the destination sweeps whatever balance is present at delivery.
  */
-contract AssetRecoveryModule is IAssetRecoveryModule, ModuleBase, OAppSender, Pausable {
-    constructor(address _dataProvider, address _endpoint, address _delegate)
-        ModuleBase(_dataProvider)
-        OAppCore(_endpoint, _delegate)
-        Ownable(_delegate)
-    {}
+contract AssetRecoveryModule is IAssetRecoveryModule, ModuleBase, OAppSenderUpgradeable, UpgradeableProxy {
+    /// @custom:oz-upgrades-unsafe-allow constructor
+    constructor(address _dataProvider, address _endpoint) ModuleBase(_dataProvider) OAppCoreUpgradeable(_endpoint) {
+        _disableInitializers();
+    }
+
+    /// @notice Initialize the proxy. `_delegate` is the OApp owner.
+    function initialize(address _delegate, address _roleRegistry) external initializer {
+        __Ownable_init(_delegate);
+        __OAppCore_init(_delegate);
+        __UpgradeableProxy_init(_roleRegistry);
+    }
 
     function setupModule(bytes calldata) external override {}
 
@@ -51,7 +55,7 @@ contract AssetRecoveryModule is IAssetRecoveryModule, ModuleBase, OAppSender, Pa
     ) external payable whenNotPaused onlyEtherFiSafe(safe) returns (bytes32 lzGuid) {
         if (recipient == address(0)) revert InvalidRecipient();
         if (token == address(0)) revert InvalidToken();
-        if (peers[destEid] == bytes32(0)) revert InvalidDestEid();
+        if (peers(destEid) == bytes32(0)) revert InvalidDestEid();
 
         _verifyRecoverySignatures(safe, token, recipient, safeSalt, destEid, lzOptions, signers, signatures);
 
@@ -124,21 +128,5 @@ contract AssetRecoveryModule is IAssetRecoveryModule, ModuleBase, OAppSender, Pa
             keccak256(lzOptions)
         ));
         if (!IEtherFiSafe(safe).checkSignatures(digest, signers, signatures)) revert InvalidSignature();
-    }
-
-    /// @notice Pause new recoveries. PAUSER role only.
-    function pause() external {
-        _roleRegistry().onlyPauser(msg.sender);
-        _pause();
-    }
-
-    /// @notice Unpause recoveries. UNPAUSER role only.
-    function unpause() external {
-        _roleRegistry().onlyUnpauser(msg.sender);
-        _unpause();
-    }
-
-    function _roleRegistry() internal view returns (IRoleRegistry) {
-        return IRoleRegistry(etherFiDataProvider.roleRegistry());
     }
 }

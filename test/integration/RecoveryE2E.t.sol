@@ -46,7 +46,7 @@ contract RecoveryE2ETest is SafeTestSetup {
         srcEndpoint = new LZEndpointMock();
 
         vm.startPrank(owner);
-        module = new AssetRecoveryModule(address(dataProvider), address(srcEndpoint), owner);
+        module = AssetRecoveryModule(address(new UUPSProxy(address(new AssetRecoveryModule(address(dataProvider), address(srcEndpoint))), abi.encodeCall(AssetRecoveryModule.initialize, (owner, address(roleRegistry))))));
 
         // whitelist + attach the module to the Safe
         address[] memory modules = new address[](1);

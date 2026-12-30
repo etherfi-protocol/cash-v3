@@ -62,7 +62,7 @@ contract DeployRoleRegateProd is EtherFiDeployerHelper, ContractCodeChecker, Rol
         address liqImpl = _create3(LIQUIFIER_IMPL_SALT, type(LiquidUSDLiquifierOPModule).creationCode, abi.encode(DEBT_MANAGER, OP_DATA_PROVIDER));
         address frax = _create3(FRAX_SALT, type(FraxModule).creationCode, abi.encode(OP_DATA_PROVIDER, FRAXUSD, FRAX_CUSTODIAN, FRAX_REMOTE_HOP));
         (address[] memory tokens, address[] memory deposits, address[] memory redemptions) = _midasArgs();
-        address midas = _create3(MIDAS_SALT, type(MidasModule).creationCode, abi.encode(OP_DATA_PROVIDER, tokens, deposits, redemptions));
+        address midas = _create3(MIDAS_SALT, type(MidasModule).creationCode, abi.encode(OP_DATA_PROVIDER));
         vm.stopBroadcast();
 
         require(lib == LEND_RESERVE_LIB && dpImpl == OP_DP_IMPL && setters == NEW_SETTERS && gwImpl == NEW_GW_IMPL, "an impl did not land at its pinned address");
@@ -86,7 +86,7 @@ contract DeployRoleRegateProd is EtherFiDeployerHelper, ContractCodeChecker, Rol
         vm.startBroadcast(pk);
         address dpImpl = _create3(ETH_DP_IMPL_SALT, type(EtherFiDataProvider).creationCode, "");
         (address[] memory assets, address[] memory tellers) = _depositArgs();
-        address deposit = _create3(DEPOSIT_SALT, type(TradingSafeLiquidDepositModule).creationCode, abi.encode(assets, tellers, ETH_DATA_PROVIDER));
+        address deposit = _create3(DEPOSIT_SALT, type(TradingSafeLiquidDepositModule).creationCode, abi.encode(ETH_DATA_PROVIDER));
         vm.stopBroadcast();
 
         require(dpImpl == ETH_DP_IMPL && deposit == NEW_DEPOSIT_MODULE, "a contract did not land at its pinned address");

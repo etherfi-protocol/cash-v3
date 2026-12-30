@@ -56,6 +56,6 @@ contract DeployTradingSafeLiquidDepositModuleProd is Script, TradingAccountCreat
         liquidAssets[0] = LIQUID_BTC;
         address[] memory tellers = new address[](1);
         tellers[0] = LIQUID_BTC_TELLER;
-        return abi.encodePacked(type(TradingSafeLiquidDepositModule).creationCode, abi.encode(liquidAssets, tellers, dataProvider));
+        return abi.encodePacked(type(TradingSafeLiquidDepositModule).creationCode, abi.encode(dataProvider));
     }
 }

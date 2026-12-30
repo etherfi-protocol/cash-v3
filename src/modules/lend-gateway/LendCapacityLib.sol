@@ -230,6 +230,61 @@ library LendCapacityLib {
         return Math.ceilDiv(value, price * (10 ** (18 - reserve.decimals)) * collateralFactor);
     }
 
+    /**
+     * @notice The reserve-level Hub liquidity currently available for borrowing
+     * @dev Zero unless both the reserve and the Hub Spoke accept a borrow. Finite draw-cap usage includes
+     *      drawn debt, premium, and reported deficit rounded up exactly as Hub execution does.
+     * @param spoke The Aave Spoke
+     * @param reserveId The reserve to borrow from
+     * @return The borrowable amount in asset units
+     */
+    function borrowLiquidity(IAaveV4Spoke spoke, uint256 reserveId) external view returns (uint256) {
+        IAaveV4Spoke.ReserveConfig memory reserveConfig = spoke.getReserveConfig(reserveId);
+        if (!reserveConfig.borrowable || reserveConfig.frozen || reserveConfig.paused) return 0;
+
+        IAaveV4Spoke.Reserve memory reserve = spoke.getReserve(reserveId);
+        IAaveV4Hub hub = IAaveV4Hub(reserve.hub);
+        IAaveV4Hub.SpokeConfig memory config = hub.getSpokeConfig(reserve.assetId, address(spoke));
+        if (!config.active || config.halted) return 0;
+
+        uint256 cash = hub.getAssetLiquidity(reserve.assetId);
+        if (config.drawCap == hub.MAX_ALLOWED_SPOKE_CAP()) return cash;
+
+        uint256 capLimit = uint256(config.drawCap) * (10 ** reserve.decimals);
+        uint256 owed = hub.getSpokeTotalOwed(reserve.assetId, address(spoke));
+        if (owed >= capLimit) return 0;
+
+        uint256 remainingCap = capLimit - owed;
+        uint256 deficit = Math.ceilDiv(hub.getSpokeDeficitRay(reserve.assetId, address(spoke)), RAY);
+        if (deficit >= remainingCap) return 0;
+        remainingCap -= deficit;
+        return cash < remainingCap ? cash : remainingCap;
+    }
+
+    /**
+     * @notice The amount the Spoke can currently accept as new supply on a reserve
+     * @dev Zero while the reserve is paused or frozen or its Hub Spoke is inactive or halted;
+     *      type(uint256).max when the addCap is the uncapped sentinel. Finite cap usage counts the spoke's
+     *      added shares rounded up exactly as Hub execution does.
+     * @param spoke The Aave Spoke
+     * @param reserveId The reserve to supply to
+     * @return The suppliable amount in asset units
+     */
+    function supplyHeadroom(IAaveV4Spoke spoke, uint256 reserveId) external view returns (uint256) {
+        IAaveV4Spoke.ReserveConfig memory reserveConfig = spoke.getReserveConfig(reserveId);
+        if (reserveConfig.paused || reserveConfig.frozen) return 0;
+
+        IAaveV4Spoke.Reserve memory reserve = spoke.getReserve(reserveId);
+        IAaveV4Hub hub = IAaveV4Hub(reserve.hub);
+        IAaveV4Hub.SpokeConfig memory config = hub.getSpokeConfig(reserve.assetId, address(spoke));
+        if (!config.active || config.halted) return 0;
+        if (config.addCap == hub.MAX_ALLOWED_SPOKE_CAP()) return type(uint256).max;
+
+        uint256 capLimit = uint256(config.addCap) * (10 ** reserve.decimals);
+        uint256 supplied = hub.previewAddByShares(reserve.assetId, spoke.getReserveSuppliedShares(reserveId));
+        return supplied >= capLimit ? 0 : capLimit - supplied;
+    }
+
     /// @dev One asset's weighted collateral value per asset unit: price * 10^(18 - decimals) *
     ///      collateralFactorBps, or 0 when the supply carries no borrowing power (flag off or zero factor)
     function _weightPerAsset(IAaveV4Spoke spoke, address safe, uint256 targetReserveId, IAaveV4Spoke.Reserve memory reserve) private view returns (uint256) {

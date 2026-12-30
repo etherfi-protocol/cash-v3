@@ -947,7 +947,7 @@ contract PaymentLinkModuleTest is PaymentLinkModuleTestSetup {
         (address requested,) = _newLinkKey();
         _request(address(usdc), AMOUNT, requested);
 
-        vm.prank(pauser);
+        vm.prank(unpauser);
         plm.pause();
 
         _cancel(funded);
@@ -1072,7 +1072,7 @@ contract PaymentLinkModuleTest is PaymentLinkModuleTestSetup {
         (address linkSigner,) = _newLinkKey();
         _request(address(usdc), 150e6, linkSigner);
 
-        vm.prank(pauser);
+        vm.prank(unpauser);
         plm.pause();
 
         // A paused module must never block card spending.
@@ -1179,7 +1179,7 @@ contract PaymentLinkModuleTest is PaymentLinkModuleTestSetup {
         amounts[0] = 1e6;
         _requestWithdrawal(tokens, amounts, withdrawRecipient);
 
-        vm.prank(pauser);
+        vm.prank(unpauser);
         plm.pause();
         plm.reconcile(address(safe));
         assertEq(uint8(_status(linkSigner)), uint8(IPaymentLinkModule.LinkStatus.RequestCancelled));
@@ -1334,7 +1334,7 @@ contract PaymentLinkModuleTest is PaymentLinkModuleTestSetup {
         (address pendingLink,) = _newLinkKey();
         _request(address(usdc), AMOUNT, pendingLink);
 
-        vm.prank(pauser);
+        vm.prank(unpauser);
         plm.pause();
 
         (address next,) = _newLinkKey();
@@ -1358,11 +1358,11 @@ contract PaymentLinkModuleTest is PaymentLinkModuleTestSetup {
     }
 
     function test_pause_onlyPauserRoles() public {
-        vm.expectRevert(RoleRegistry.OnlyPauser.selector);
+        vm.expectRevert(RoleRegistry.OnlyPauseAdmin.selector);
         plm.pause();
-        vm.prank(pauser);
+        vm.prank(unpauser);
         plm.pause();
-        vm.expectRevert(RoleRegistry.OnlyUnpauser.selector);
+        vm.expectRevert(RoleRegistry.OnlyPauseAdmin.selector);
         plm.unpause();
     }
 

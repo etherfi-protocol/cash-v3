@@ -5,6 +5,8 @@ import { stdJson } from "forge-std/StdJson.sol";
 
 import { Utils, ChainConfig } from "./utils/Utils.sol";
 import { StargateModule } from "../src/modules/stargate/StargateModule.sol";
+import { UUPSProxy } from "../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../src/interfaces/IEtherFiDataProvider.sol";
 
 contract DeployStargateModule is Utils {
     StargateModule stargateModule;
@@ -38,7 +40,7 @@ contract DeployStargateModule is Utils {
             pool: address(weETH)
         });
 
-        stargateModule = new StargateModule(assets, assetConfigs, dataProvider);
+        stargateModule = StargateModule(payable(address(new UUPSProxy(address(new StargateModule(dataProvider)), abi.encodeCall(StargateModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry()), assets, assetConfigs))))));
 
         vm.stopBroadcast();
     }

@@ -277,7 +277,7 @@ contract CCTPRegateProd3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCode
             CCTPModule.AssetConfig[] memory cfgs = new CCTPModule.AssetConfig[](1);
             cfgs[0] = CCTPModule.AssetConfig({ tokenMessenger: TOKEN_MESSENGER, maxFeeBps: MAX_FEE_BPS, providerFeeBps: PROVIDER_FEE_BPS });
             vm.prank(DEPLOYER.getDeployers()[0]);
-            DEPLOYER.deploy(getSalt(MODULE_SALT), abi.encodePacked(type(CCTPModule).creationCode, abi.encode(assets, cfgs, address(dataProvider))));
+            DEPLOYER.deploy(getSalt(MODULE_SALT), abi.encodePacked(type(CCTPModule).creationCode, abi.encode(address(dataProvider))));
         }
         requireExactCodeMatch("CCTPModule", NEW_MODULE, _localModule());
         CCTPModule.AssetConfig memory cfg = CCTPModule(NEW_MODULE).getAssetConfig(USDC);
@@ -293,7 +293,7 @@ contract CCTPRegateProd3CP is EtherFiDeployerHelper, GnosisHelpers, ContractCode
         assets[0] = USDC;
         CCTPModule.AssetConfig[] memory cfgs = new CCTPModule.AssetConfig[](1);
         cfgs[0] = CCTPModule.AssetConfig({ tokenMessenger: TOKEN_MESSENGER, maxFeeBps: MAX_FEE_BPS, providerFeeBps: PROVIDER_FEE_BPS });
-        return address(new CCTPModule(assets, cfgs, address(dataProvider)));
+        return address(new CCTPModule(address(dataProvider)));
     }
 
     function _liveRoutes() internal view returns (uint32[] memory routes) {

@@ -15,6 +15,7 @@ import { TradingSafe } from "../../src/trading-safe/TradingSafe.sol";
 import { TradingSafeFactory } from "../../src/trading-safe/TradingSafeFactory.sol";
 import { TradingSafeWithdrawModule } from "../../src/trading-safe/TradingSafeWithdrawModule.sol";
 import { TradingSafeTestBase } from "./TradingSafeTestBase.t.sol";
+import { UUPSProxy } from "../../src/UUPSProxy.sol";
 
 /// @dev ERC20 that returns `false` from transfer without moving funds — exercises the strict
 ///      balance-delta assertion in `withdraw`.
@@ -125,10 +126,10 @@ contract TradingSafeWithdrawModuleTest is TradingSafeTestBase {
         roleRegistry.grantRole(factory.TRADING_SAFE_FACTORY_ADMIN_ROLE(), owner);
         roleRegistry.grantRole(keccak256("ADMIN_ROLE"), owner);
         roleRegistry.grantRole(keccak256("ADMIN_TIMELOCK_ROLE"), owner);
-        roleRegistry.grantRole(roleRegistry.PAUSER(), pauser);
-        roleRegistry.grantRole(roleRegistry.UNPAUSER(), unpauser);
+        roleRegistry.grantRole(roleRegistry.TIMED_PAUSER(), pauser);
+        roleRegistry.grantRole(roleRegistry.PAUSE_ADMIN(), unpauser);
 
-        module = new TradingSafeWithdrawModule(address(dataProvider));
+        module = TradingSafeWithdrawModule(address(new UUPSProxy(address(new TradingSafeWithdrawModule(address(dataProvider))), abi.encodeCall(TradingSafeWithdrawModule.initialize, (address(roleRegistry))))));
 
         // Register as a DEFAULT module so it is enabled on every TradingSafe automatically.
         address[] memory mods = new address[](1);
@@ -432,7 +433,7 @@ contract TradingSafeWithdrawModuleTest is TradingSafeTestBase {
 
     function test_withdraw_revertsIfModuleNotEnabledOnSafe() public {
         // A second module whitelisted on the data provider but neither default nor enabled on the safe.
-        TradingSafeWithdrawModule module2 = new TradingSafeWithdrawModule(address(dataProvider));
+        TradingSafeWithdrawModule module2 = TradingSafeWithdrawModule(address(new UUPSProxy(address(new TradingSafeWithdrawModule(address(dataProvider))), abi.encodeCall(TradingSafeWithdrawModule.initialize, (address(roleRegistry))))));
         address[] memory mods = new address[](1);
         mods[0] = address(module2);
         bool[] memory flags = new bool[](1);
@@ -450,7 +451,7 @@ contract TradingSafeWithdrawModuleTest is TradingSafeTestBase {
     // ---- Pause ----
 
     function test_withdraw_revertsWhenPaused() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         module.pause();
 
         token.mint(safeAddr, 1e18);
@@ -461,16 +462,16 @@ contract TradingSafeWithdrawModuleTest is TradingSafeTestBase {
 
     function test_pause_onlyPauser() public {
         vm.prank(makeAddr("random"));
-        vm.expectRevert(RoleRegistry.OnlyPauser.selector);
+        vm.expectRevert(RoleRegistry.OnlyPauseAdmin.selector);
         module.pause();
     }
 
     function test_unpause_onlyUnpauser() public {
-        vm.prank(pauser);
+        vm.prank(unpauser);
         module.pause();
 
         vm.prank(makeAddr("random"));
-        vm.expectRevert(RoleRegistry.OnlyUnpauser.selector);
+        vm.expectRevert(RoleRegistry.OnlyPauseAdmin.selector);
         module.unpause();
 
         vm.prank(unpauser);

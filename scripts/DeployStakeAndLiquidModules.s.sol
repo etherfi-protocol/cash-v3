@@ -7,6 +7,8 @@ import { EtherFiLiquidModule } from "../src/modules/etherfi/EtherFiLiquidModule.
 import { EtherFiStakeModule } from "../src/modules/etherfi/EtherFiStakeModule.sol";
 import {Utils, ChainConfig} from "./utils/Utils.sol";
 import {EtherFiDataProvider} from "../src/data-provider/EtherFiDataProvider.sol";
+import { UUPSProxy } from "../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../src/interfaces/IEtherFiDataProvider.sol";
 
 contract DeployStakeAndLiquidModules is Utils {
     address public weth = address(0x5300000000000000000000000000000000000004);
@@ -54,8 +56,8 @@ contract DeployStakeAndLiquidModules is Utils {
         tellers[3] = eUsdTeller;
         tellers[4] = ebtcTeller;
 
-        EtherFiLiquidModule liquidModule = new EtherFiLiquidModule(assets, tellers, dataProvider, weth);
-        EtherFiStakeModule stakeModule = new EtherFiStakeModule(dataProvider, syncPool, weth, weEth);
+        EtherFiLiquidModule liquidModule = EtherFiLiquidModule(address(new UUPSProxy(address(new EtherFiLiquidModule(dataProvider, weth)), abi.encodeCall(EtherFiLiquidModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry()), assets, tellers)))));
+        EtherFiStakeModule stakeModule = EtherFiStakeModule(address(new UUPSProxy(address(new EtherFiStakeModule(dataProvider, syncPool, weth, weEth)), abi.encodeCall(EtherFiStakeModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry()))))));
 
         address[] memory defaultModules = new address[](2);
         defaultModules[0] = address(liquidModule);

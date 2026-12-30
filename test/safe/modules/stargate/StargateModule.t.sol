@@ -10,6 +10,7 @@ import { WithdrawalRequest } from "../../../../src/interfaces/ICashModule.sol";
 import { SendParam } from "../../../../src/interfaces/IOFT.sol";
 import { CashVerificationLib } from "../../../../src/libraries/CashVerificationLib.sol";
 import { RoleRegistry } from "../../../../src/role-registry/RoleRegistry.sol";
+import { UUPSProxy } from "../../../../src/UUPSProxy.sol";
 
 contract StargateModuleTest is SafeTestSetup {
     using MessageHashUtils for bytes32;
@@ -49,7 +50,7 @@ contract StargateModuleTest is SafeTestSetup {
             pool: address(weETH)
         });
 
-        stargateModule = new StargateModule(assets, assetConfigs, address(dataProvider));
+        stargateModule = StargateModule(payable(address(new UUPSProxy(address(new StargateModule(address(dataProvider))), abi.encodeCall(StargateModule.initialize, (address(roleRegistry), assets, assetConfigs))))));
 
         address[] memory modules = new address[](1);
         modules[0] = address(stargateModule);

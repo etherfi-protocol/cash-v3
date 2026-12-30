@@ -4,7 +4,6 @@ pragma solidity ^0.8.28;
 import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import { IERC20Metadata } from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import { SafeERC20 } from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
-import { Math } from "@openzeppelin/contracts/utils/math/Math.sol";
 import { EnumerableSetLib } from "solady/utils/EnumerableSetLib.sol";
 
 import { IAaveV4Hub } from "../../interfaces/IAaveV4Hub.sol";
@@ -17,6 +16,7 @@ import { IRoleRegistry } from "../../interfaces/IRoleRegistry.sol";
 import { UpgradeableProxy } from "../../utils/UpgradeableProxy.sol";
 import { ModuleBase } from "../ModuleBase.sol";
 import { LendCapacityLib } from "./LendCapacityLib.sol";
+import { LendRateLimitLib } from "./LendRateLimitLib.sol";
 import { LendReserveLib } from "./LendReserveLib.sol";
 
 /**
@@ -70,12 +70,10 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
     uint256 internal constant HUNDRED_PERCENT = 100e18;
     /// @notice Converts Aave's BPS collateralFactor to the 100e18 ltv scale (bps * 1e16; 10_000 * 1e16 == 100e18)
     uint256 internal constant BPS_TO_LTV_SCALE = 1e16;
-    /// @notice Aave's RAY scale for deficit accounting
-    uint256 internal constant RAY = 1e27;
     /// @notice Aave's minimum executable health factor
     uint256 internal constant MIN_HEALTH_FACTOR = 1e18;
-    /// @notice RoleRegistry pauser role, allowed to revoke a driver with no delay
-    bytes32 internal constant PAUSER_ROLE = keccak256("PAUSER");
+    /// @notice RoleRegistry timed pauser role, allowed to revoke a driver with no delay
+    bytes32 internal constant TIMED_PAUSER_ROLE = keccak256("TIMED_PAUSER");
 
     /// @custom:storage-location erc7201:etherfi.storage.LendGateway
     struct LendGatewayStorage {
@@ -194,10 +192,11 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
      * @notice Registers or updates the reserveId for an asset, validated against the Spoke
      * @dev Re-registering the same reserve is a no-op. Moving to another reserve requires the old reserve to
      *      have zero aggregate supply and debt so existing positions cannot disappear from gateway accounting.
+     *      Only callable by ADMIN_TIMELOCK_ROLE: a wrong mapping sends supplies and borrows to the wrong market.
      * @param asset The underlying asset
      * @param reserveId The Aave reserveId for the asset
      */
-    function setReserveId(address asset, uint256 reserveId) external onlyAdmin {
+    function setReserveId(address asset, uint256 reserveId) external onlyAdminTimelock {
         LendGatewayStorage storage $ = _getLendGatewayStorage();
         bool registered = $.assets.contains(asset);
         uint256 currentReserveId = $.reserveId[asset];
@@ -252,8 +251,8 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
         if (value != 0 && (value < 1e18 || value > 2e18)) revert InvalidMinHealthFactor();
         LendGatewayStorage storage $ = _getLendGatewayStorage();
         uint256 current = $.minHealthFactor;
-        if (current != 0 && (value == 0 || value < current)) roleRegistry().onlyAdminTimelock(msg.sender);
-        else roleRegistry().onlyAdmin(msg.sender);
+        if (current != 0 && (value == 0 || value < current)) _requireAdminTimelock();
+        else _requireAdmin();
         $.minHealthFactor = value;
         emit MinHealthFactorSet(value);
     }
@@ -262,12 +261,12 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
      * @notice Authorizes or de-authorizes a driver (beyond the always-authorized CashModule)
      * @dev Authorizing a driver lets it supply, withdraw and borrow on every safe that has not opted out, so it
      *      needs the RoleRegistry owner (the upgrade timelock), the same bar as adding a default module. Revoking
-     *      is safety-increasing, so ADMIN_TIMELOCK_ROLE, ADMIN_ROLE and PAUSER can also do it with no delay.
+     *      is safety-increasing, so ADMIN_TIMELOCK_ROLE, ADMIN_ROLE and TIMED_PAUSER can also do it with no delay.
      * @param driver The driver contract (e.g. an auto-supply or migration module)
      * @param authorized True to authorize, false to revoke
      * @custom:throws OnlyRoleRegistryOwner if authorizing and the caller is not the RoleRegistry owner
      * @custom:throws OnlyAdminTimelock if revoking and the caller is none of the owner, ADMIN_TIMELOCK_ROLE,
-     *                ADMIN_ROLE or PAUSER
+     *                ADMIN_ROLE or TIMED_PAUSER
      * @custom:throws ZeroAddress if driver is the zero address
      */
     function setDriver(address driver, bool authorized) external {
@@ -275,12 +274,26 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
         bool isOwner = registry.owner() == msg.sender;
         if (authorized) {
             if (!isOwner) revert OnlyRoleRegistryOwner();
-        } else if (!isOwner && !registry.hasRole(registry.ADMIN_ROLE(), msg.sender) && !registry.hasRole(PAUSER_ROLE, msg.sender)) {
-            registry.onlyAdminTimelock(msg.sender);
+        } else if (!isOwner && !registry.hasRole(registry.ADMIN_ROLE(), msg.sender) && !registry.hasRole(TIMED_PAUSER_ROLE, msg.sender)) {
+            _requireAdminTimelock();
         }
         if (driver == address(0)) revert ZeroAddress();
         _getLendGatewayStorage().isDriver[driver] = authorized;
         emit DriverSet(driver, authorized);
+    }
+
+    /**
+     * @notice Sets a 30-minute USD rate limit on borrows or supplies
+     * @dev The limit is a bucket of `capacityUsd` that refills over 30 minutes (see LendRateLimitLib).
+     *      ADMIN_TIMELOCK_ROLE can set any value, and zero removes the limit. TIMED_PAUSER can only lower
+     *      an existing limit. Withdrawals, repayments, card spends and migrations are never limited.
+     * @param isBorrow True for a borrow limit, false for a supply limit
+     * @param asset The asset, or the zero address for the market-wide limit
+     * @param capacityUsd The bucket capacity in 6-decimal USD
+     * @custom:throws OnlyAdminTimelock if the caller may not make this change
+     */
+    function setRateLimit(bool isBorrow, address asset, uint64 capacityUsd) external {
+        LendRateLimitLib.setLimit(roleRegistry(), isBorrow, asset, capacityUsd);
     }
 
     /**
@@ -341,7 +354,8 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
      * @dev Driver-only. The Spoke debits the caller, so the gateway first pulls the asset from the safe and
      *      approves the Spoke, then supplies into the safe's position and enables the reserve as collateral.
      *      Both Spoke operations are atomic: if collateral enablement fails, the supply is rolled back.
-     *      Rejected if the safe has opted out of lend, or while the gateway is paused.
+     *      Rejected if the safe has opted out of lend, or while the gateway is paused. Counts against the
+     *      asset's and the market-wide supply rate limits (see setRateLimit).
      * @param safe The safe whose position is credited
      * @param asset The asset being supplied (must be a registered reserve)
      * @param amount The amount to supply
@@ -349,8 +363,27 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
      * @custom:throws LendOptedOut if the safe has opted out of lend
      * @custom:throws ZeroAmount if amount is zero
      * @custom:throws AssetNotRegistered if asset has no registered reserveId
+     * @custom:throws RateLimitExceeded if the supply needs more than a supply rate limit has available
      */
-    function supply(address safe, address asset, uint256 amount) external onlyDriver onlyEtherFiSafe(safe) whenNotPaused nonReentrant whenNotOptedOut(safe) ensuresApproval(safe) {
+    function supply(address safe, address asset, uint256 amount) external {
+        _supply(safe, asset, amount);
+        _recordFlow(false, false, asset, amount);
+    }
+
+    /**
+     * @notice Same as supply, but does not count against the supply rate limits
+     * @dev For supplies that are not a member adding new collateral at will: the resupply a card spend
+     *      needs, and position migrations. A card spend must not fail on a rate limit.
+     * @param safe The safe whose position is credited
+     * @param asset The asset being supplied (must be a registered reserve)
+     * @param amount The amount to supply
+     */
+    function supplyUnmetered(address safe, address asset, uint256 amount) external {
+        _supply(safe, asset, amount);
+    }
+
+    /// @dev The shared body of supply and supplyUnmetered, with every supply gate
+    function _supply(address safe, address asset, uint256 amount) internal onlyDriver onlyEtherFiSafe(safe) whenNotPaused nonReentrant whenNotOptedOut(safe) ensuresApproval(safe) {
         if (amount == 0) revert ZeroAmount();
         uint256 reserveId = _reserveIdOf(asset);
 
@@ -388,6 +421,7 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
         // Spoke sends the underlying to the caller (this gateway); forward the actual amount received.
         (, uint256 assetsWithdrawn) = spoke.withdraw(reserveId, amount, safe);
         IERC20(asset).safeTransfer(to, assetsWithdrawn);
+        _recordFlow(false, true, asset, assetsWithdrawn);
 
         emit Withdrawn(safe, asset, assetsWithdrawn, to);
     }
@@ -396,7 +430,8 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
      * @notice Borrows `amount` of `asset` against `safe`'s position and sends it to `to`
      * @dev Driver-only. The Spoke sends the borrowed underlying to this gateway, which forwards it to `to`.
      *      Rejected if the safe has opted out of lend, or while the gateway is paused. Aave reverts if the
-     *      borrow would exceed the position's borrowing power.
+     *      borrow would exceed the position's borrowing power. A borrow paid to the safe counts against the
+     *      asset's and the market-wide borrow rate limits (see setRateLimit).
      * @param safe The safe whose position takes on the debt
      * @param asset The asset being borrowed (must be a registered reserve)
      * @param amount The amount to borrow
@@ -407,6 +442,7 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
      * @custom:throws ZeroAddress if to is the zero address
      * @custom:throws InvalidRecipient if to is not the safe, a settlement dispatcher, or (for borrows) the DebtManager
      * @custom:throws AssetNotRegistered if asset has no registered reserveId
+     * @custom:throws RateLimitExceeded if `to` is the safe and the borrow needs more than a borrow rate limit has available
      */
     function borrow(address safe, address asset, uint256 amount, address to) external onlyDriver onlyEtherFiSafe(safe) whenNotPaused nonReentrant whenNotOptedOut(safe) ensuresApproval(safe) {
         if (amount == 0) revert ZeroAmount();
@@ -416,6 +452,9 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
         // Spoke sends the borrowed underlying to the caller (this gateway); forward it.
         (, uint256 assetsBorrowed) = spoke.borrow(reserveId, amount, safe);
         IERC20(asset).safeTransfer(to, assetsBorrowed);
+        // Only a borrow paid to the safe is the member taking funds out. Card settlement and the
+        // DebtManager migration pay elsewhere and must not fail on, or use up, the rate limit.
+        if (to == safe) _recordFlow(true, false, asset, assetsBorrowed);
 
         emit Borrowed(safe, asset, assetsBorrowed, to);
     }
@@ -447,6 +486,7 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
         // Refund any dust the Spoke did not consume back to the safe.
         if (assetsRepaid < pull) IERC20(asset).safeTransfer(safe, pull - assetsRepaid);
 
+        _recordFlow(true, true, asset, assetsRepaid);
         emit Repaid(safe, asset, assetsRepaid);
         return assetsRepaid;
     }
@@ -644,26 +684,7 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
         LendGatewayStorage storage $ = _getLendGatewayStorage();
         if (!$.assets.contains(asset)) return 0;
 
-        uint256 reserveId = $.reserveId[asset];
-        if (!_isBorrowable(reserveId)) return 0;
-
-        IAaveV4Spoke.Reserve memory reserve = spoke.getReserve(reserveId);
-        IAaveV4Hub hub = IAaveV4Hub(reserve.hub);
-        IAaveV4Hub.SpokeConfig memory config = hub.getSpokeConfig(reserve.assetId, address(spoke));
-        if (!config.active || config.halted) return 0;
-
-        uint256 cash = hub.getAssetLiquidity(reserve.assetId);
-        if (config.drawCap == hub.MAX_ALLOWED_SPOKE_CAP()) return cash;
-
-        uint256 capLimit = uint256(config.drawCap) * (10 ** reserve.decimals);
-        uint256 owed = hub.getSpokeTotalOwed(reserve.assetId, address(spoke));
-        if (owed >= capLimit) return 0;
-
-        uint256 remainingCap = capLimit - owed;
-        uint256 deficit = Math.ceilDiv(hub.getSpokeDeficitRay(reserve.assetId, address(spoke)), RAY);
-        if (deficit >= remainingCap) return 0;
-        remainingCap -= deficit;
-        return cash < remainingCap ? cash : remainingCap;
+        return LendCapacityLib.borrowLiquidity(spoke, $.reserveId[asset]);
     }
 
     /**
@@ -679,19 +700,7 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
         LendGatewayStorage storage $ = _getLendGatewayStorage();
         if (!$.assets.contains(asset)) return 0;
 
-        uint256 reserveId = $.reserveId[asset];
-        IAaveV4Spoke.ReserveConfig memory reserveConfig = spoke.getReserveConfig(reserveId);
-        if (reserveConfig.paused || reserveConfig.frozen) return 0;
-
-        IAaveV4Spoke.Reserve memory reserve = spoke.getReserve(reserveId);
-        IAaveV4Hub hub = IAaveV4Hub(reserve.hub);
-        IAaveV4Hub.SpokeConfig memory config = hub.getSpokeConfig(reserve.assetId, address(spoke));
-        if (!config.active || config.halted) return 0;
-        if (config.addCap == hub.MAX_ALLOWED_SPOKE_CAP()) return type(uint256).max;
-
-        uint256 capLimit = uint256(config.addCap) * (10 ** reserve.decimals);
-        uint256 supplied = hub.previewAddByShares(reserve.assetId, spoke.getReserveSuppliedShares(reserveId));
-        return supplied >= capLimit ? 0 : capLimit - supplied;
+        return LendCapacityLib.supplyHeadroom(spoke, $.reserveId[asset]);
     }
 
     /**
@@ -838,6 +847,18 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
     // Views into config
     // ---------------------------------------------------------------------
 
+    /**
+     * @notice Returns a rate limit's capacity, what is available now, and how fast it refills
+     * @param isBorrow True for a borrow limit, false for a supply limit
+     * @param asset The asset, or the zero address for the market-wide limit
+     * @return capacityUsd The bucket capacity in 6-decimal USD; zero means no limit is set
+     * @return availableUsd The amount that can be borrowed or supplied now, in 6-decimal USD
+     * @return refillRateUsd The refill rate in 6-decimal USD per second
+     */
+    function rateLimit(bool isBorrow, address asset) external view returns (uint64 capacityUsd, uint64 availableUsd, uint64 refillRateUsd) {
+        return LendRateLimitLib.limitOf(isBorrow, asset);
+    }
+
     /// @notice The reserveId registered for `asset` (reverts if unregistered)
     function reserveIdOf(address asset) external view returns (uint256) {
         return _reserveIdOf(asset);
@@ -911,6 +932,11 @@ contract LendGateway is ILendGateway, UpgradeableProxy, ModuleBase {
         to[0] = asset;
         data[0] = abi.encodeWithSelector(IERC20.transfer.selector, address(this), amount);
         IEtherFiSafe(safe).execTransactionFromModule(to, new uint256[](1), data);
+    }
+
+    /// @dev Draws from the rate-limit buckets (borrow, supply) or refills them (repay, withdraw)
+    function _recordFlow(bool isBorrow, bool isRefill, address asset, uint256 amount) internal {
+        LendRateLimitLib.record(etherFiDataProvider, isBorrow, isRefill, asset, amount);
     }
 
     /// @dev Whether `safe` has opted out of lend, per the CashModule (the source of truth for the opt-out)

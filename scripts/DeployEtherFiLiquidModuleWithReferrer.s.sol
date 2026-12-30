@@ -5,8 +5,11 @@ import { Test } from "forge-std/Test.sol";
 import { stdJson } from "forge-std/StdJson.sol";
 
 import { EtherFiLiquidModuleWithReferrer } from "../src/modules/etherfi/EtherFiLiquidModuleWithReferrer.sol";
+import { EtherFiLiquidModule } from "../src/modules/etherfi/EtherFiLiquidModule.sol";
 import { EtherFiDataProvider } from "../src/data-provider/EtherFiDataProvider.sol";
 import { ICashModule } from "../src/interfaces/ICashModule.sol";
+import { UUPSProxy } from "../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../src/interfaces/IEtherFiDataProvider.sol";
 import { Utils } from "./utils/Utils.sol";  
 
 contract DeployEtherFiLiquidModuleWithReferrer is Utils {
@@ -40,7 +43,7 @@ contract DeployEtherFiLiquidModuleWithReferrer is Utils {
         bool[] memory isWithdrawAsset = new bool[](1);
         isWithdrawAsset[0] = true;
 
-        EtherFiLiquidModuleWithReferrer liquidModule = new EtherFiLiquidModuleWithReferrer(assets, tellers, address(dataProvider), address(weth));
+        EtherFiLiquidModuleWithReferrer liquidModule = EtherFiLiquidModuleWithReferrer(address(new UUPSProxy(address(new EtherFiLiquidModuleWithReferrer(address(dataProvider), address(weth))), abi.encodeCall(EtherFiLiquidModule.initialize, (address(IEtherFiDataProvider(address(dataProvider)).roleRegistry()), assets, tellers)))));
         
         ICashModule(cashModule).configureWithdrawAssets(assets, isWithdrawAsset);
         ICashModule(cashModule).configureModulesCanRequestWithdraw(modules, shouldWhitelist);

@@ -87,7 +87,7 @@ contract VerifyEthereumMainnetBytecode is TradingStackBytecode, RoleRegateProdCo
         assets[0] = LIQUID_BTC;
         address[] memory tellers = new address[](1);
         tellers[0] = address(live.liquidAssetToTeller(LIQUID_BTC));
-        address local = address(new TradingSafeLiquidDepositModule(assets, tellers, _tradingAddr("EtherFiDataProvider")));
+        address local = address(new TradingSafeLiquidDepositModule(_tradingAddr("EtherFiDataProvider")));
         _verify("TradingSafeLiquidDepositModule", address(live), local);
     }
 

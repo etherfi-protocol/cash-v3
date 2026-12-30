@@ -37,8 +37,6 @@ interface ITradingSafeLiquidDepositModule {
     error ConfigArrayLengthMismatch();
     /// @notice Reverts when an empty route array is supplied.
     error EmptyArray();
-    /// @notice Reverts when route administration is attempted without the required role.
-    error Unauthorized();
     /// @notice Reverts when the owner authorization has expired.
     error DepositExpired();
     /// @notice Reverts when the safe holds less than the requested input amount.

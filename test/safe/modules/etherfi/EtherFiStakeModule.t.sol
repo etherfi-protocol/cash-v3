@@ -8,6 +8,8 @@ import { ChainConfig } from "../../../utils/Utils.sol";
 import { EtherFiStakeModule, ModuleCheckBalance } from "../../../../src/modules/etherfi/EtherFiStakeModule.sol";
 import { ModuleBase } from "../../../../src/modules/ModuleBase.sol";
 import { IL2SyncPool } from "../../../../src/interfaces/IL2SyncPool.sol";
+import { UUPSProxy } from "../../../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../../../src/interfaces/IEtherFiDataProvider.sol";
 
 interface IL2SyncPoolQuote {
     function getL2ExchangeRateProvider() external view returns (address);
@@ -39,7 +41,7 @@ contract EtherFiStakeModuleTest is SafeTestSetup {
 
         vm.startPrank(owner);
 
-        stakeModule = new EtherFiStakeModule(address(dataProvider), chainConfig.syncPool, chainConfig.weth, address(weETH));
+        stakeModule = EtherFiStakeModule(address(new UUPSProxy(address(new EtherFiStakeModule(address(dataProvider), chainConfig.syncPool, chainConfig.weth, address(weETH))), abi.encodeCall(EtherFiStakeModule.initialize, (address(IEtherFiDataProvider(address(dataProvider)).roleRegistry()))))));
 
         address[] memory modules = new address[](1);
         modules[0] = address(stakeModule);

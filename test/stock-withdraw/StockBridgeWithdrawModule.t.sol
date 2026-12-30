@@ -356,7 +356,7 @@ contract StockBridgeWithdrawModuleTest is SafeTestSetup {
     function test_executeWithdrawal_reverts_whenPaused() public {
         _request(_order());
         _warpPastDelay();
-        vm.prank(pauser);
+        vm.prank(unpauser);
         module.pause();
         vm.expectRevert();
         module.executeWithdrawal(address(safe));

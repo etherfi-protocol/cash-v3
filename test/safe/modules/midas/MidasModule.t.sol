@@ -16,6 +16,8 @@ import { EtherFiSafeErrors } from "../../../../src/safe/EtherFiSafeErrors.sol";
 import { MessageHashUtils, SafeTestSetup } from "../../SafeTestSetup.t.sol";
 import { ChainConfig } from "../../../utils/Utils.sol";
 import { RoleRegistry } from "../../../../src/role-registry/RoleRegistry.sol";
+import { UUPSProxy } from "../../../../src/UUPSProxy.sol";
+import { UpgradeableProxy } from "../../../../src/utils/UpgradeableProxy.sol";
 
 contract MidasModuleTest is SafeTestSetup {
     using MessageHashUtils for bytes32;
@@ -53,7 +55,7 @@ contract MidasModuleTest is SafeTestSetup {
         address[] memory redemptionVaults = new address[](1);
         redemptionVaults[0] = redemptionVault;
 
-        midasModule = new MidasModule(address(dataProvider), midasTokens, depositVaults, redemptionVaults);
+        midasModule = MidasModule(address(new UUPSProxy(address(new MidasModule(address(dataProvider))), abi.encodeCall(MidasModule.initialize, (address(roleRegistry), midasTokens, depositVaults, redemptionVaults)))));
 
         address[] memory modules = new address[](1);
         modules[0] = address(midasModule);
@@ -496,7 +498,7 @@ contract MidasModuleTest is SafeTestSetup {
         _mockMidasVault(redemptionVaults[0], address(midasToken));
 
         vm.prank(timelockOnly);
-        vm.expectRevert(MidasModule.Unauthorized.selector);
+        vm.expectRevert(UpgradeableProxy.Unauthorized.selector);
         midasModule.addMidasVaults(midasTokens, depositVaults, redemptionVaults);
 
         vm.prank(owner);
@@ -533,7 +535,7 @@ contract MidasModuleTest is SafeTestSetup {
         _mockMidasVault(redemptionVaults[0], address(midasToken));
 
         vm.prank(timelockOnly);
-        vm.expectRevert(MidasModule.Unauthorized.selector);
+        vm.expectRevert(UpgradeableProxy.Unauthorized.selector);
         midasModule.addMidasVaults(midasTokens, depositVaults, redemptionVaults);
 
         vm.prank(owner);

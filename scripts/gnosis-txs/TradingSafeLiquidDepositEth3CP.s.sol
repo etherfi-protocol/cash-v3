@@ -46,7 +46,7 @@ contract TradingSafeLiquidDepositEth3CP is TradingAccountGnosisHelpers, Utils, T
 
         bytes32 admin = keccak256("TRADING_SAFE_LIQUID_DEPOSIT_MODULE_ADMIN");
         bytes32 pauser = registry.PAUSER();
-        bytes32 unpauser = registry.UNPAUSER();
+        bytes32 unpauser = keccak256("UNPAUSER");
         require(pauser == keccak256("PAUSER") && unpauser == keccak256("UNPAUSER"), "unexpected role hashes");
         require(!registry.hasRole(admin, C.OPERATING_SAFE), "admin role already granted");
         require(registry.hasRole(pauser, C.HYPERNATIVE_EXECUTOR), "HyperNative is not PAUSER");
@@ -147,6 +147,6 @@ contract TradingSafeLiquidDepositEth3CP is TradingAccountGnosisHelpers, Utils, T
         liquidAssets[0] = LIQUID_BTC;
         address[] memory tellers = new address[](1);
         tellers[0] = LIQUID_BTC_TELLER;
-        return abi.encodePacked(type(TradingSafeLiquidDepositModule).creationCode, abi.encode(liquidAssets, tellers, dataProvider));
+        return abi.encodePacked(type(TradingSafeLiquidDepositModule).creationCode, abi.encode(dataProvider));
     }
 }

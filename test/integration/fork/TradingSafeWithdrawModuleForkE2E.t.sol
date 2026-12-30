@@ -12,6 +12,7 @@ import { Withdrawal } from "../../../src/interfaces/ITradingSafeWithdrawModule.s
 import { TradingSafe } from "../../../src/trading-safe/TradingSafe.sol";
 import { TradingSafeFactory } from "../../../src/trading-safe/TradingSafeFactory.sol";
 import { TradingSafeWithdrawModule } from "../../../src/trading-safe/TradingSafeWithdrawModule.sol";
+import { UUPSProxy } from "../../../src/UUPSProxy.sol";
 
 interface IBackedToken {
     function minter() external view returns (address);
@@ -82,7 +83,7 @@ contract TradingSafeWithdrawModuleForkE2E is Test {
         factory.deployTradingSafe(sourceSafe, owners, new address[](0), new bytes[](0), 1);
         safe = TradingSafe(payable(safeAddr));
 
-        module = new TradingSafeWithdrawModule(DATA_PROVIDER);
+        module = TradingSafeWithdrawModule(address(new UUPSProxy(address(new TradingSafeWithdrawModule(DATA_PROVIDER)), abi.encodeCall(TradingSafeWithdrawModule.initialize, (address(roleRegistry))))));
         address[] memory mods = new address[](1);
         mods[0] = address(module);
         bool[] memory flags = new bool[](1);

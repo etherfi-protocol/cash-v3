@@ -749,7 +749,7 @@ library CashLendLib {
 
         for (uint256 i = 0; i < tokens.length; i++) {
             if (supplyAmounts[i] != 0) {
-                gateway.supply(safe, tokens[i], supplyAmounts[i]);
+                gateway.supplyUnmetered(safe, tokens[i], supplyAmounts[i]);
                 $.cashEventEmitter.emitCollateralResupplied(safe, tokens[i], supplyAmounts[i]);
             }
         }
@@ -1033,6 +1033,17 @@ library CashLendLib {
             mstore(data, counter)
         }
         IEtherFiSafe(safe).execTransactionFromModule(to, new uint256[](counter), data);
+    }
+
+    /**
+     * @notice The amount of a token reserved by the safe's pending withdrawal request
+     * @param $ The CashModule storage
+     * @param safe Address of the EtherFi Safe
+     * @param token Address of the token to check
+     * @return The reserved amount, or 0 if the request does not hold the token
+     */
+    function pendingWithdrawalAmount(CashModuleStorageContract.CashModuleStorage storage $, address safe, address token) external view returns (uint256) {
+        return _pendingWithdrawalAmount($, safe, token);
     }
 
     /// @dev The amount of `token` reserved by the safe's pending withdrawal request, or 0 if none holds it.

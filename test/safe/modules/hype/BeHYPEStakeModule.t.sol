@@ -5,6 +5,7 @@ import { SafeTestSetup } from "../../SafeTestSetup.t.sol";
 import { BeHYPEStakeModule } from "../../../../src/modules/hype/BeHYPEStakeModule.sol";
 import { MockERC20 } from "../../../../src/mocks/MockERC20.sol";
 import { IL2BeHYPEOAppStaker } from "../../../../src/interfaces/IL2BeHYPEOAppStaker.sol";
+import { UUPSProxy } from "../../../../src/UUPSProxy.sol";
 
 contract MockL2BeHYPEOAppStaker is IL2BeHYPEOAppStaker {
     uint256 public quote;
@@ -46,7 +47,7 @@ contract BeHYPEStakeModuleTest is SafeTestSetup {
         whype = new MockERC20("WHYPE", "WHYPE", 18);
         beHYPE = new MockERC20("beHYPE", "beHYPE", 18);
 
-        stakeModule = new BeHYPEStakeModule(address(dataProvider), address(staker), address(whype), address(beHYPE), DEFAULT_REFUND_GAS_LIMIT);
+        stakeModule = BeHYPEStakeModule(address(new UUPSProxy(address(new BeHYPEStakeModule(address(dataProvider), address(staker), address(whype), address(beHYPE))), abi.encodeCall(BeHYPEStakeModule.initialize, (address(roleRegistry), DEFAULT_REFUND_GAS_LIMIT)))));
 
         address[] memory modules = new address[](1);
         modules[0] = address(stakeModule);

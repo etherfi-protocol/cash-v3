@@ -208,6 +208,33 @@ contract PriceProviderTest is Test {
         vm.stopPrank();
     }
 
+    function test_setTokenConfig_adminRoleCanConfigureNewToken_butCannotSwapIt() public {
+        address adminOnly = makeAddr("adminOnly");
+        vm.prank(owner);
+        roleRegistry.grantRole(keccak256("ADMIN_ROLE"), adminOnly);
+
+        address[] memory tokens = new address[](1);
+        tokens[0] = matic;
+        PriceProvider.Config[] memory tokensConfig = new PriceProvider.Config[](1);
+        tokensConfig[0] = maticConfig;
+
+        vm.startPrank(adminOnly);
+        priceProvider.setTokenConfig(tokens, tokensConfig);
+        assertEq(priceProvider.tokenConfig(matic).oracle, maticConfig.oracle);
+
+        // The token now has an oracle, so replacing its config needs the role registry owner
+        tokensConfig[0].oracle = makeAddr("otherOracle");
+        vm.expectRevert(UpgradeableProxy.OnlyRoleRegistryOwner.selector);
+        priceProvider.setTokenConfig(tokens, tokensConfig);
+        vm.stopPrank();
+
+        assertEq(priceProvider.tokenConfig(matic).oracle, maticConfig.oracle);
+
+        vm.prank(owner);
+        priceProvider.setTokenConfig(tokens, tokensConfig);
+        assertEq(priceProvider.tokenConfig(matic).oracle, makeAddr("otherOracle"));
+    }
+
     function test_setTokenConfig_reverts_whenArrayLengthMismatch() public {
         address[] memory tokens = new address[](2);
         tokens[0] = matic;

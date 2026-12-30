@@ -37,7 +37,7 @@ contract TradingSafeRedirectToTopUpTest is TradingSafeTestBase {
         roleRegistry.grantRole(keccak256("ADMIN_TIMELOCK_ROLE"), owner);
         roleRegistry.grantRole(keccak256("ADMIN_ROLE"), owner);
         roleRegistry.grantRole(factory.TRADING_SAFE_REDIRECT_ROLE(), backend);
-        roleRegistry.grantRole(roleRegistry.PAUSER(), pauser);
+        roleRegistry.grantRole(roleRegistry.PAUSE_ADMIN(), pauser);
 
         address[] memory initialOwners = new address[](1);
         initialOwners[0] = ownerA;

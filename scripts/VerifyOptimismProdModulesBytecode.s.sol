@@ -106,7 +106,7 @@ contract VerifyOptimismProdModulesBytecode is Script, ContractCodeChecker, Utils
         tellers[2] = liquidUsdTeller;
         tellers[3] = ebtcTeller;
 
-        address local = address(new EtherFiLiquidModule(assets, tellers, dp, weth));
+        address local = address(new EtherFiLiquidModule(dp, weth));
         verifyContractByteCodeMatch(onchain, local);
     }
 
@@ -119,7 +119,7 @@ contract VerifyOptimismProdModulesBytecode is Script, ContractCodeChecker, Utils
         address[] memory tellers = new address[](1);
         tellers[0] = sethfiTeller;
 
-        address local = address(new EtherFiLiquidModuleWithReferrer(assets, tellers, dp, weth));
+        address local = address(new EtherFiLiquidModuleWithReferrer(dp, weth));
         verifyContractByteCodeMatch(onchain, local);
     }
 
@@ -135,7 +135,7 @@ contract VerifyOptimismProdModulesBytecode is Script, ContractCodeChecker, Utils
         configs[0] = StargateModule.AssetConfig({isOFT: false, pool: stargateUsdcPool});
         configs[1] = StargateModule.AssetConfig({isOFT: true, pool: weETH});
 
-        address local = address(new StargateModule(assets, configs, dp));
+        address local = address(new StargateModule(dp));
         verifyContractByteCodeMatch(onchain, local);
     }
 

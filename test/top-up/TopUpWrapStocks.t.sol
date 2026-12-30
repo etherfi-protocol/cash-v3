@@ -38,8 +38,8 @@ contract TopUpWrapStocksTest is Test {
             roleRegistryImpl,
             abi.encodeWithSelector(RoleRegistry.initialize.selector, owner)
         )));
-        roleRegistry.grantRole(roleRegistry.PAUSER(), pauser);
-        roleRegistry.grantRole(roleRegistry.UNPAUSER(), unpauser);
+        roleRegistry.grantRole(roleRegistry.TIMED_PAUSER(), pauser);
+        roleRegistry.grantRole(roleRegistry.PAUSE_ADMIN(), unpauser);
         roleRegistry.grantRole(keccak256("ADMIN_TIMELOCK_ROLE"), owner);
         roleRegistry.grantRole(keccak256("ADMIN_ROLE"), owner);
 
@@ -209,7 +209,7 @@ contract TopUpWrapStocksTest is Test {
     function test_wrapStocks_revertsWhenPaused() public {
         _registerWrapper(stock);
 
-        vm.prank(pauser);
+        vm.prank(unpauser);
         factory.pause();
 
         vm.prank(stranger);

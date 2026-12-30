@@ -18,6 +18,7 @@ import { IEtherFiDataProvider } from "../../../../src/interfaces/IEtherFiDataPro
 import { ICashModule, WithdrawalRequest } from "../../../../src/interfaces/ICashModule.sol";
 import { CashVerificationLib } from "../../../../src/libraries/CashVerificationLib.sol";
 import { EtherFiSafeErrors } from "../../../../src/safe/EtherFiSafeErrors.sol";
+import { UUPSProxy } from "../../../../src/UUPSProxy.sol";
 
 contract EtherFiLiquidModuleWithReferrerTest is SafeTestSetup {
     using MessageHashUtils for bytes32;
@@ -99,7 +100,7 @@ contract EtherFiLiquidModuleWithReferrerTest is SafeTestSetup {
         isWithdrawAsset[3] = true;
         isWithdrawAsset[4] = true;
 
-        liquidModule = new EtherFiLiquidModuleWithReferrer(assets, tellers, address(dataProvider), address(weth));
+        liquidModule = EtherFiLiquidModuleWithReferrer(address(new UUPSProxy(address(new EtherFiLiquidModuleWithReferrer(address(dataProvider), address(weth))), abi.encodeCall(EtherFiLiquidModule.initialize, (address(roleRegistry), assets, tellers)))));
 
         cashModule.configureWithdrawAssets(assets, isWithdrawAsset);
 

@@ -9,9 +9,12 @@ import {IDebtManager} from "../../src/interfaces/IDebtManager.sol";
 import {ICashModule} from "../../src/interfaces/ICashModule.sol";
 import {EtherFiDataProvider} from "../../src/data-provider/EtherFiDataProvider.sol";
 import {EtherFiLiquidModuleWithReferrer} from "../../src/modules/etherfi/EtherFiLiquidModuleWithReferrer.sol";
+import { EtherFiLiquidModule } from "../../src/modules/etherfi/EtherFiLiquidModule.sol";
 import {PriceProvider, IAggregatorV3} from "../../src/oracle/PriceProvider.sol";
 import {GnosisHelpers} from "../utils/GnosisHelpers.sol";
 import {Utils} from "../utils/Utils.sol";
+import { UUPSProxy } from "../../src/UUPSProxy.sol";
+import { IEtherFiDataProvider } from "../../src/interfaces/IEtherFiDataProvider.sol";
 
 interface ISEthFiOracle {
     function latestAnswer() external view returns (int256);
@@ -123,7 +126,7 @@ contract SetSETHFIConfig is GnosisHelpers, Utils, Test {
         address[] memory sETHFITellerArray = new address[](1);
         sETHFITellerArray[0] = sETHFITeller;
 
-        etherFiLiquidModuleWithReferrer = address(new EtherFiLiquidModuleWithReferrer(sETHFIArray, sETHFITellerArray, dataProvider, weth));
+        etherFiLiquidModuleWithReferrer = address(EtherFiLiquidModuleWithReferrer(address(new UUPSProxy(address(new EtherFiLiquidModuleWithReferrer(dataProvider, weth)), abi.encodeCall(EtherFiLiquidModule.initialize, (address(IEtherFiDataProvider(dataProvider).roleRegistry()), sETHFIArray, sETHFITellerArray))))));
 
         address[] memory modules = new address[](1);
         modules[0] = address(etherFiLiquidModuleWithReferrer);

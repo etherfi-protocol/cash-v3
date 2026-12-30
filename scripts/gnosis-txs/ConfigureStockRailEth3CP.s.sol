@@ -133,7 +133,7 @@ contract ConfigureStockRailEth3CP is StockWithdrawConfig, StockTopupConfig, Gnos
 
         // Emergency stop on both contracts, which is why call 1 is not launch-blocking.
         require(roleRegistry.hasRole(roleRegistry.PAUSER(), SAFE), "Safe lacks PAUSER on the Ethereum registry");
-        require(roleRegistry.hasRole(roleRegistry.UNPAUSER(), SAFE), "Safe lacks UNPAUSER on the Ethereum registry");
+        require(roleRegistry.hasRole(keccak256("UNPAUSER"), SAFE), "Safe lacks UNPAUSER on the Ethereum registry");
     }
 
     /// @dev Handing admin to the Safe is only meaningful if the contract it administers is the one

@@ -249,7 +249,11 @@ contract SetupOptimism is Utils {
         ));
 
         console.log("Deploying OpenOceanSwapModule...");
-        openOceanSwapModule = OpenOceanSwapModule(deployCreate3(abi.encodePacked(type(OpenOceanSwapModule).creationCode, abi.encode(openOceanSwapRouter, p.dataProvider)), SALT_OPEN_OCEAN_SWAP_MODULE));
+        address openOceanSwapModuleImpl = address(new OpenOceanSwapModule(openOceanSwapRouter, p.dataProvider));
+        openOceanSwapModule = OpenOceanSwapModule(deployCreate3(
+            abi.encodePacked(type(UUPSProxy).creationCode, abi.encode(openOceanSwapModuleImpl, abi.encodeCall(OpenOceanSwapModule.initialize, (p.roleRegistry)))),
+            SALT_OPEN_OCEAN_SWAP_MODULE
+        ));
 
         console.log("Deploying EtherFiSafe + Factory...");
         safeImpl = EtherFiSafe(payable(deployCreate3(abi.encodePacked(type(EtherFiSafe).creationCode, abi.encode(p.dataProvider)), SALT_SAFE_IMPL)));
@@ -465,8 +469,8 @@ contract SetupOptimism is Utils {
     }
 
     function _grantRoles() internal {
-        roleRegistry.grantRole(roleRegistry.PAUSER(), deployer);
-        roleRegistry.grantRole(roleRegistry.UNPAUSER(), deployer);
+        roleRegistry.grantRole(roleRegistry.TIMED_PAUSER(), deployer);
+        roleRegistry.grantRole(roleRegistry.PAUSE_ADMIN(), deployer);
         roleRegistry.grantRole(roleRegistry.ADMIN_ROLE(), deployer);
         roleRegistry.grantRole(roleRegistry.ADMIN_TIMELOCK_ROLE(), deployer);
         roleRegistry.grantRole(settlementDispatcherReap.SETTLEMENT_DISPATCHER_BRIDGER_ROLE(), deployer);

@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
 
-import { Pausable } from "@openzeppelin/contracts/utils/Pausable.sol";
 import { IERC20 } from "@openzeppelin/contracts/interfaces/IERC20.sol";
 
 import { IEtherFiSafe } from "../../interfaces/IEtherFiSafe.sol";
 import { ISafeAssetRecoveryModule } from "../../interfaces/ISafeAssetRecoveryModule.sol";
-import { IRoleRegistry } from "../../interfaces/IRoleRegistry.sol";
 import { ICashModule } from "../../interfaces/ICashModule.sol";
 import { IDebtManager } from "../../interfaces/IDebtManager.sol";
 import { ILendGateway } from "../../interfaces/ILendGateway.sol";
+import { UpgradeableProxy } from "../../utils/UpgradeableProxy.sol";
 import { ModuleBase } from "../ModuleBase.sol";
 
 /**
@@ -21,8 +20,19 @@ import { ModuleBase } from "../ModuleBase.sol";
  *      the safe itself via `execTransactionFromModule`, so the module must be **enabled on the safe**
  *      (not merely whitelisted in the data provider). Amount is not signed; the full balance is swept.
  */
-contract SafeAssetRecoveryModule is ISafeAssetRecoveryModule, ModuleBase, Pausable {
-    constructor(address _dataProvider) ModuleBase(_dataProvider) {}
+contract SafeAssetRecoveryModule is ISafeAssetRecoveryModule, ModuleBase, UpgradeableProxy {
+    /// @custom:oz-upgrades-unsafe-allow constructor
+    constructor(address _dataProvider) ModuleBase(_dataProvider) {
+        _disableInitializers();
+    }
+
+    /**
+     * @notice Sets up the proxy with the role registry that gates upgrades and pause calls
+     * @param _roleRegistry Address of the role registry contract
+     */
+    function initialize(address _roleRegistry) external initializer {
+        __UpgradeableProxy_init(_roleRegistry);
+    }
 
     function setupModule(bytes calldata) external override {}
 
@@ -161,21 +171,5 @@ contract SafeAssetRecoveryModule is ISafeAssetRecoveryModule, ModuleBase, Pausab
             deadline
         ));
         if (!IEtherFiSafe(safe).checkSignatures(digest, signers, signatures)) revert InvalidSignature();
-    }
-
-    /// @notice Pause new recoveries. PAUSER role only.
-    function pause() external {
-        _roleRegistry().onlyPauser(msg.sender);
-        _pause();
-    }
-
-    /// @notice Unpause recoveries. UNPAUSER role only.
-    function unpause() external {
-        _roleRegistry().onlyUnpauser(msg.sender);
-        _unpause();
-    }
-
-    function _roleRegistry() internal view returns (IRoleRegistry) {
-        return IRoleRegistry(etherFiDataProvider.roleRegistry());
     }
 }

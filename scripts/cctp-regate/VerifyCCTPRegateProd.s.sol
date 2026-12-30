@@ -68,7 +68,7 @@ contract VerifyCCTPRegateProd is EtherFiDeployerHelper, ContractCodeChecker {
         assets[0] = USDC;
         CCTPModule.AssetConfig[] memory cfgs = new CCTPModule.AssetConfig[](1);
         cfgs[0] = CCTPModule.AssetConfig({ tokenMessenger: TOKEN_MESSENGER, maxFeeBps: MAX_FEE_BPS, providerFeeBps: PROVIDER_FEE_BPS });
-        requireExactCodeMatch("CCTPModule", MODULE, address(new CCTPModule(assets, cfgs, dataProvider)));
+        requireExactCodeMatch("CCTPModule", MODULE, address(new CCTPModule(dataProvider)));
 
         CCTPModule module = CCTPModule(MODULE);
         require(address(module.etherFiDataProvider()) == dataProvider, "CCTPModule data provider mismatch");

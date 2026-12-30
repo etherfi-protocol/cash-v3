@@ -128,7 +128,7 @@ contract EnableCCTPModuleOptimism is EtherFiDeployerHelper, GnosisHelpers {
             cfgs[0] = CCTPModule.AssetConfig({ tokenMessenger: TOKEN_MESSENGER, maxFeeBps: MAX_FEE_BPS, providerFeeBps: PROVIDER_FEE_BPS });
             address deployer = DEPLOYER.getDeployers()[0];
             vm.prank(deployer);
-            address deployed = DEPLOYER.deploy(getSalt(SALT), abi.encodePacked(type(CCTPModule).creationCode, abi.encode(assets, cfgs, address(dataProvider))));
+            address deployed = DEPLOYER.deploy(getSalt(SALT), abi.encodePacked(type(CCTPModule).creationCode, abi.encode(address(dataProvider))));
             require(deployed == MODULE, "fork deploy did not land at the pinned address");
         }
 
