@@ -88,16 +88,21 @@ abstract contract ModuleLendGatewaySandwich is ModuleCheckBalance {
     }
 
     /**
-     * @notice The asset a CashModule withdrawal hold is placed on when an operation uses `asset`
+     * @notice Places the CashModule withdrawal hold for an operation that will use `amount` of `asset`
      * @dev A safe holds a supported stablecoin as its StableVault wrapper, and a hold reserves what the safe holds.
-     *      Card spends take the wrapper, so holding the wrapper keeps a spend able to win over the hold. The
+     *      Card spends take the wrapper, so holding the wrapper keeps a spend able to win over the hold. Stablecoin
+     *      that arrived and is not wrapped yet is wrapped first, so the hold can cover the full amount. The
      *      operation unwraps once the hold is released, in _pullAndRequire.
+     * @param safe The safe the hold is placed on
      * @param asset The asset the operation uses
-     * @return The asset's stable wrapper if it has one, otherwise the asset itself
+     * @param amount The amount the operation uses
+     * @return holdAsset The asset the hold was placed on: the asset's stable wrapper if it has one, otherwise the asset
      */
-    function _solvencyHoldAsset(address asset) internal view returns (address) {
-        address wrapper = _stableWrapperOf(asset);
-        return wrapper == address(0) ? asset : wrapper;
+    function _requestSolvencyHold(address safe, address asset, uint256 amount) internal returns (address holdAsset) {
+        holdAsset = _stableWrapperOf(asset);
+        if (holdAsset == address(0)) holdAsset = asset;
+        else _wrapLooseStable(safe, asset, holdAsset);
+        cashModule.requestWithdrawalByModule(safe, holdAsset, amount);
     }
 
     /// @dev _requiresSolvencyHold for one token, with no stable wrapper lookup

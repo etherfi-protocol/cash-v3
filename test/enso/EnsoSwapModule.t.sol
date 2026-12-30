@@ -491,10 +491,12 @@ contract EnsoSwapModuleTest is SafeTestSetup {
         dataProvider.setStableWrappers(stablecoins, wrappers);
         _markSpendOnlyAsset(address(eBRL));
 
-        brl.mint(address(this), SRC_AMOUNT);
-        brl.approve(address(eBRL), SRC_AMOUNT);
-        eBRL.deposit(SRC_AMOUNT);
-        eBRL.transfer(address(safe), SRC_AMOUNT);
+        // 600 already wrapped, 400 received and not wrapped yet: the request wraps it so the hold covers all 1000
+        brl.mint(address(this), 600e6);
+        brl.approve(address(eBRL), 600e6);
+        eBRL.deposit(600e6);
+        eBRL.transfer(address(safe), 600e6);
+        brl.mint(address(safe), SRC_AMOUNT - 600e6);
 
         EnsoSwapModule.Order memory order = _baseOrder();
         order.srcToken = address(brl);
@@ -507,6 +509,7 @@ contract EnsoSwapModuleTest is SafeTestSetup {
         assertEq(cashModule.getPendingWithdrawalAmount(address(safe), address(eBRL)), SRC_AMOUNT);
         assertEq(eBRL.balanceOf(address(safe)), SRC_AMOUNT);
         assertEq(brl.balanceOf(address(safe)), 0);
+        assertEq(brl.allowance(address(safe), address(eBRL)), 0);
 
         _warpPastDelay();
         _executeAsKeeper();

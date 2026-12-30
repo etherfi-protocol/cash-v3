@@ -103,6 +103,29 @@ abstract contract ModuleCheckBalance is Constants {
     }
 
     /**
+     * @notice Wraps the stablecoin loose in the safe, net of pending withdrawals, into its stable wrapper
+     * @dev For a caller about to reserve the wrapper: stablecoin that arrived and is not wrapped yet would sit
+     *      outside the reservation. The calling module must be enabled on the safe.
+     * @param safe The safe whose stablecoin is wrapped
+     * @param stablecoin The stablecoin to wrap
+     * @param wrapper The stablecoin's StableVault wrapper
+     */
+    function _wrapLooseStable(address safe, address stablecoin, address wrapper) internal {
+        uint256 amount = _getAvailableAmount(safe, stablecoin);
+        if (amount == 0) return;
+
+        address[] memory to = new address[](3);
+        bytes[] memory data = new bytes[](3);
+        to[0] = stablecoin;
+        data[0] = abi.encodeCall(IERC20.approve, (wrapper, amount));
+        to[1] = wrapper;
+        data[1] = abi.encodeCall(IStableVault.deposit, (amount));
+        to[2] = stablecoin;
+        data[2] = abi.encodeCall(IERC20.approve, (wrapper, 0));
+        IEtherFiSafe(safe).execTransactionFromModule(to, new uint256[](3), data);
+    }
+
+    /**
      * @notice Unwraps the safe's stable wrapper to cover whatever part of `amount` of `asset` is not loose
      * @dev For modules that check the balance themselves. Gateway consumers use _pullAndRequire, which also pulls from Aave.
      * @param safe The safe whose wrapper is unwrapped

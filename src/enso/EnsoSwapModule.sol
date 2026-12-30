@@ -257,7 +257,7 @@ contract EnsoSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySand
 
         if (hasWithdrawalHold) {
             // The hold reserves what the safe holds: the stable wrapper when the source token has one
-            cashModule.requestWithdrawalByModule(safe, _solvencyHoldAsset(order.srcToken), order.srcAmount);
+            _requestSolvencyHold(safe, order.srcToken, order.srcAmount);
         } else {
             executeSwap(safe);
         }

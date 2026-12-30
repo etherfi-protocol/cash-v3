@@ -52,10 +52,6 @@ contract SourcingHarness is ModuleBase, ModuleLendGatewaySandwich {
     function requiresSolvencyHold(address safe, address asset) external view returns (bool) {
         return _requiresSolvencyHold(safe, asset);
     }
-
-    function solvencyHoldAsset(address asset) external view returns (address) {
-        return _solvencyHoldAsset(asset);
-    }
 }
 
 /**
@@ -459,8 +455,6 @@ contract StableWrapperFlowsTest is CashModuleTestSetup {
     /// A swap of the stablecoin drains the wrapper, a spend asset, so it needs the hold a spend asset needs.
     function test_requiresSolvencyHold_followsTheWrapper() public {
         assertTrue(harness.requiresSolvencyHold(address(safe), address(brl)));
-        assertEq(harness.solvencyHoldAsset(address(brl)), address(eBRL));
-        assertEq(harness.solvencyHoldAsset(address(usdc)), address(usdc));
 
         gateway.setSpendAsset(address(eBRL), false);
         assertFalse(harness.requiresSolvencyHold(address(safe), address(brl)));
