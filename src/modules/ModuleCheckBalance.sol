@@ -125,18 +125,6 @@ abstract contract ModuleCheckBalance is Constants {
     }
 
     /**
-     * @notice Unwraps the safe's stable wrapper to cover whatever part of `amount` of `asset` is not loose
-     * @dev For modules that check the balance themselves. Gateway consumers use _pullAndRequire, which also pulls from Aave.
-     * @param safe The safe whose wrapper is unwrapped
-     * @param asset The stablecoin the operation needs
-     * @param amount The full amount the operation needs
-     */
-    function _unwrapStableIfShort(address safe, address asset, uint256 amount) internal {
-        uint256 available = _getAvailableAmount(safe, asset);
-        if (amount > available) _unwrapStableShortfall(safe, asset, amount - available);
-    }
-
-    /**
      * @notice Checks that the safe still holds every amount reserved by its pending withdrawal
      * @dev Run after handing control to an external integration: a callback during that call can place a
      *      hold against tokens the integration then pulls, which the hold's own request-time check cannot see

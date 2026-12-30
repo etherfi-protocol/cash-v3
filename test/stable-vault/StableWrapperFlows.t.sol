@@ -45,10 +45,6 @@ contract SourcingHarness is ModuleBase, ModuleLendGatewaySandwich {
         _pullAndRequire(safe, asset, amount);
     }
 
-    function unwrapStableIfShort(address safe, address asset, uint256 amount) external {
-        _unwrapStableIfShort(safe, asset, amount);
-    }
-
     function requiresSolvencyHold(address safe, address asset) external view returns (bool) {
         return _requiresSolvencyHold(safe, asset);
     }
@@ -442,14 +438,6 @@ contract StableWrapperFlowsTest is CashModuleTestSetup {
         deal(address(usdc), address(safe), 100e6);
         harness.pullAndRequire(address(safe), address(usdc), 100e6);
         assertEq(usdc.balanceOf(address(safe)), 100e6);
-    }
-
-    function test_unwrapStableIfShort_unwrapsTheShortfall() public {
-        _fundSafeWithWrapper(AMOUNT);
-        harness.unwrapStableIfShort(address(safe), address(brl), 250e6);
-
-        assertEq(brl.balanceOf(address(safe)), 250e6);
-        assertEq(eBRL.balanceOf(address(safe)), AMOUNT - 250e6);
     }
 
     /// A swap of the stablecoin drains the wrapper, a spend asset, so it needs the hold a spend asset needs.
