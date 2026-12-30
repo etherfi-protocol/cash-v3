@@ -12,6 +12,7 @@ import { IL2StandardBridge } from "../interfaces/IL2StandardBridge.sol";
 import { IFraxCustodian } from "../interfaces/IFraxCustodian.sol";
 import { IMidasVault } from "../interfaces/IMidasVault.sol";
 import { ICCTPTokenMessenger } from "../interfaces/ICCTPTokenMessenger.sol";
+import { IStableVault } from "../interfaces/IStableVault.sol";
 import { UpgradeableProxy } from "../utils/UpgradeableProxy.sol";
 import { Constants } from "../utils/Constants.sol";
 
@@ -255,6 +256,11 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
      * @notice Emitted when CCTP config is set
      */
     event CCTPConfigSet(address indexed tokenMessenger, uint32 destinationDomain, uint256 maxFee, uint32 minFinalityThreshold);
+
+    /**
+     * @notice Emitted when a stable wrapper received from card spends is unwrapped before it is settled or bridged
+     */
+    event StableUnwrapped(address indexed wrapper, address indexed stablecoin, uint256 amount);
 
     /**
      * @notice Thrown when input arrays have different lengths
@@ -684,8 +690,9 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
     /**
      * @notice Function to bridge tokens to another chain
-     * @dev Only callable by addresses with SETTLEMENT_DISPATCHER_BRIDGER_ROLE
-     * @param token Address of the token to bridge
+     * @dev Only callable by addresses with SETTLEMENT_DISPATCHER_BRIDGER_ROLE. A StableVault wrapper is unwrapped
+     *      first and the stablecoin it wraps is bridged, using the stablecoin's destination data.
+     * @param token Address of the token to bridge, or of the stable wrapper to unwrap and bridge
      * @param amount Amount of the token to bridge
      * @param minReturnLD Minimum amount to receive on the destination chain
      * @custom:throws InvalidValue If token is address(0) or amount is 0
@@ -696,7 +703,8 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
      */
     function bridge(address token, uint256 amount, uint256 minReturnLD) external payable virtual whenNotPaused onlyRole(SETTLEMENT_DISPATCHER_BRIDGER_ROLE) {
         if (token == address(0) || amount == 0) revert InvalidValue();
-        
+        token = _unwrapStable(token, amount);
+
         uint256 balance = 0;
         if (token == ETH) balance = address(this).balance;
         else balance = IERC20(token).balanceOf(address(this));
@@ -1009,12 +1017,14 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
     /**
      * @notice Settles funds by transferring tokens directly to the per-token settlement recipient
      * @dev Only callable by addresses with SETTLEMENT_DISPATCHER_BRIDGER_ROLE when not paused.
-     *      Intended for same-chain settlement (e.g. USDC/USDT on Optimism).
-     * @param token Address of the token to settle
+     *      Intended for same-chain settlement (e.g. USDC/USDT on Optimism). A StableVault wrapper is unwrapped
+     *      first and the stablecoin it wraps goes to the stablecoin's settlement recipient.
+     * @param token Address of the token to settle, or of the stable wrapper to unwrap and settle
      * @param amount Amount of tokens to transfer to the recipient
      */
     function settle(address token, uint256 amount) external nonReentrant whenNotPaused onlyRole(SETTLEMENT_DISPATCHER_BRIDGER_ROLE) {
         if (token == address(0) || amount == 0) revert InvalidValue();
+        token = _unwrapStable(token, amount);
 
         address recipient = _getSettlementDispatcherV2Storage().settlementRecipient[token];
         if (recipient == address(0)) revert SettlementRecipientNotSet();
@@ -1022,6 +1032,27 @@ contract SettlementDispatcherV2 is UpgradeableProxy, Constants {
 
         IERC20(token).safeTransfer(recipient, amount);
         emit FundsSettled(token, recipient, amount);
+    }
+
+    /**
+     * @notice Unwraps `amount` of a stable wrapper held by the dispatcher into the stablecoin it wraps
+     * @dev Card spends pay the dispatcher in the wrapper. The fiat provider is paid in the stablecoin, so the
+     *      wrapper is unwrapped 1:1 here and the rest of the call (destination data, settlement recipient,
+     *      events) runs on the stablecoin. No-op for any other token.
+     * @param token Token named by the caller
+     * @param amount Amount to unwrap
+     * @return The stablecoin if `token` is a stable wrapper, otherwise `token`
+     * @custom:throws InsufficientBalance If the dispatcher holds less of the wrapper than `amount`
+     */
+    function _unwrapStable(address token, uint256 amount) internal returns (address) {
+        if (token == ETH) return token;
+        address stablecoin = dataProvider.getStableUnderlying(token);
+        if (stablecoin == address(0)) return token;
+        if (IERC20(token).balanceOf(address(this)) < amount) revert InsufficientBalance();
+
+        IStableVault(token).withdraw(amount);
+        emit StableUnwrapped(token, stablecoin, amount);
+        return stablecoin;
     }
 
     /**

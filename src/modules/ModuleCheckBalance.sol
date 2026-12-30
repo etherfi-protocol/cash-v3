@@ -6,6 +6,7 @@ import { IERC20 } from "@openzeppelin/contracts/interfaces/IERC20.sol";
 import { ICashModule, WithdrawalRequest } from "../interfaces/ICashModule.sol";
 import { IEtherFiDataProvider } from "../interfaces/IEtherFiDataProvider.sol";
 import { IEtherFiSafe } from "../interfaces/IEtherFiSafe.sol";
+import { IStableVault } from "../interfaces/IStableVault.sol";
 import { SignatureUtils } from "../libraries/SignatureUtils.sol";
 import { Constants } from "../utils/Constants.sol";
 
@@ -18,6 +19,12 @@ abstract contract ModuleCheckBalance is Constants {
     using SignatureUtils for bytes32;
 
     ICashModule public immutable cashModule;
+    /// @dev The EtherFiDataProvider, read for the stablecoin-to-wrapper pairs. Private, so it does not clash with
+    ///      ModuleBase's etherFiDataProvider in a module that inherits both.
+    IEtherFiDataProvider private immutable _dataProvider;
+
+    /// @notice Emitted when a module unwraps a safe's stable wrapper to source the stablecoin for an operation
+    event StableUnwrapped(address indexed safe, address indexed wrapper, address indexed stablecoin, uint256 amount);
 
     /// @notice Thrown when insufficient amount is available for use from the safe
     error InsufficientAvailableBalanceOnSafe();
@@ -26,6 +33,45 @@ abstract contract ModuleCheckBalance is Constants {
 
     constructor(address _etherFiDataProvider) {
         cashModule = ICashModule(IEtherFiDataProvider(_etherFiDataProvider).getCashModule());
+        _dataProvider = IEtherFiDataProvider(_etherFiDataProvider);
+    }
+
+    /**
+     * @notice The StableVault wrapper a safe holds `asset` in, zero if the asset has none
+     * @param asset Address of the asset
+     * @return The wrapper
+     */
+    function _stableWrapperOf(address asset) internal view returns (address) {
+        if (asset == ETH) return address(0);
+        return _dataProvider.getStableWrapper(asset);
+    }
+
+    /**
+     * @notice Unwraps up to `shortfall` of the safe's stable wrapper into `asset`, so an operation can use the stablecoin
+     * @dev A safe holds a supported stablecoin as its StableVault wrapper. An operation names the stablecoin, and this
+     *      sources what the safe is missing loose by unwrapping 1:1, capped at the wrapper balance net of pending
+     *      withdrawals. No-op for an asset without a wrapper. The calling module must be enabled on the safe.
+     * @param safe The safe whose wrapper is unwrapped
+     * @param asset The stablecoin the operation needs
+     * @param shortfall How much of the stablecoin the safe is missing loose
+     * @return unwrapped Amount of the stablecoin now loose in the safe from this call
+     */
+    function _unwrapStableShortfall(address safe, address asset, uint256 shortfall) internal returns (uint256 unwrapped) {
+        if (shortfall == 0) return 0;
+        address wrapper = _stableWrapperOf(asset);
+        if (wrapper == address(0)) return 0;
+
+        unwrapped = _getAvailableAmount(safe, wrapper);
+        if (unwrapped > shortfall) unwrapped = shortfall;
+        if (unwrapped == 0) return 0;
+
+        address[] memory to = new address[](1);
+        bytes[] memory data = new bytes[](1);
+        to[0] = wrapper;
+        data[0] = abi.encodeCall(IStableVault.withdraw, (unwrapped));
+        IEtherFiSafe(safe).execTransactionFromModule(to, new uint256[](1), data);
+
+        emit StableUnwrapped(safe, wrapper, asset, unwrapped);
     }
 
     /**
@@ -54,6 +100,28 @@ abstract contract ModuleCheckBalance is Constants {
      */
     function _checkAmountAvailable(address safe, address asset, uint256 amount) internal view {
         if (amount > _getAvailableAmount(safe, asset)) revert InsufficientAvailableBalanceOnSafe();
+    }
+
+    /**
+     * @notice Wraps `amount` of the safe's stablecoin into its stable wrapper
+     * @dev For a caller about to reserve the wrapper: stablecoin that arrived and is not wrapped yet would sit
+     *      outside the reservation. The calling module must be enabled on the safe.
+     * @param safe The safe whose stablecoin is wrapped
+     * @param stablecoin The stablecoin to wrap
+     * @param wrapper The stablecoin's StableVault wrapper
+     * @param amount The amount to wrap
+     */
+    function _wrapStable(address safe, address stablecoin, address wrapper, uint256 amount) internal {
+
+        address[] memory to = new address[](3);
+        bytes[] memory data = new bytes[](3);
+        to[0] = stablecoin;
+        data[0] = abi.encodeCall(IERC20.approve, (wrapper, amount));
+        to[1] = wrapper;
+        data[1] = abi.encodeCall(IStableVault.deposit, (amount));
+        to[2] = stablecoin;
+        data[2] = abi.encodeCall(IERC20.approve, (wrapper, 0));
+        IEtherFiSafe(safe).execTransactionFromModule(to, new uint256[](3), data);
     }
 
     /**

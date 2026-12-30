@@ -110,6 +110,20 @@ interface IEtherFiDataProvider {
     function getEtherFiSafeFactory() external view returns (address);
 
     /**
+     * @notice Returns the StableVault wrapper a stablecoin is held in
+     * @param stablecoin Address of the stablecoin
+     * @return The wrapper, zero if the token has none
+     */
+    function getStableWrapper(address stablecoin) external view returns (address);
+
+    /**
+     * @notice Returns the stablecoin a StableVault wrapper unwraps to
+     * @param wrapper Address of the wrapper
+     * @return The stablecoin, zero if the token is not a stable wrapper
+     */
+    function getStableUnderlying(address wrapper) external view returns (address);
+
+    /**
      * @notice Function to check if an account is an EtherFiSafe
      * @param account Address of the account to check
      */

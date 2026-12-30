@@ -256,7 +256,8 @@ contract EnsoSwapModule is ModuleBase, ModuleCheckBalance, ModuleLendGatewaySand
         if (nativeFee != 0) emit NativeFeeRequested(safe, swapId, nativeFee);
 
         if (hasWithdrawalHold) {
-            cashModule.requestWithdrawalByModule(safe, order.srcToken, order.srcAmount);
+            // The hold reserves what the safe holds: the stable wrapper when the source token has one
+            _requestSolvencyHold(safe, order.srcToken, order.srcAmount);
         } else {
             executeSwap(safe);
         }

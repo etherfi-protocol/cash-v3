@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+
 import { Mode, SafeData } from "../interfaces/ICashModule.sol";
 import { IDebtManager } from "../interfaces/IDebtManager.sol";
 import { ILendGateway } from "../interfaces/ILendGateway.sol";
@@ -81,6 +83,43 @@ abstract contract ModuleLendGatewaySandwich is ModuleCheckBalance {
      */
     function _requiresSolvencyHold(address safe, address asset) internal view returns (bool) {
         if (address(cashModule) == address(0)) return false; // any asset: chain with no card spending (mainnet safes)
+        // A stablecoin the safe holds as a stable wrapper comes out of that wrapper, so the wrapper's status counts too
+        address wrapper = _stableWrapperOf(asset);
+        if (wrapper != address(0) && _assetRequiresSolvencyHold(safe, wrapper)) return true;
+        return _assetRequiresSolvencyHold(safe, asset);
+    }
+
+    /**
+     * @notice Places the CashModule withdrawal hold for an operation that will use `amount` of `asset`
+     * @dev A safe holds a supported stablecoin as its StableVault wrapper, and a hold reserves what the safe holds.
+     *      Card spends take the wrapper, so holding the wrapper keeps a spend able to win over the hold. If the
+     *      wrapper balance is short of `amount`, stablecoin that arrived and is not wrapped yet is wrapped to cover
+     *      the difference, and nothing is wrapped otherwise. Whole balances are used, not available ones: the
+     *      request replaces any pending withdrawal, so what that one reserved is free again. The operation unwraps
+     *      once the hold is released, in _pullAndRequire.
+     * @param safe The safe the hold is placed on
+     * @param asset The asset the operation uses
+     * @param amount The amount the operation uses
+     * @return holdAsset The asset the hold was placed on: the asset's stable wrapper if it has one, otherwise the asset
+     */
+    function _requestSolvencyHold(address safe, address asset, uint256 amount) internal returns (address holdAsset) {
+        holdAsset = _stableWrapperOf(asset);
+        if (holdAsset == address(0)) {
+            holdAsset = asset;
+        } else {
+            uint256 wrapped = IERC20(holdAsset).balanceOf(safe);
+            if (amount > wrapped) {
+                uint256 toWrap = amount - wrapped;
+                uint256 loose = IERC20(asset).balanceOf(safe);
+                if (toWrap > loose) toWrap = loose;
+                if (toWrap != 0) _wrapStable(safe, asset, holdAsset, toWrap);
+            }
+        }
+        cashModule.requestWithdrawalByModule(safe, holdAsset, amount);
+    }
+
+    /// @dev _requiresSolvencyHold for one token, with no stable wrapper lookup
+    function _assetRequiresSolvencyHold(address safe, address asset) private view returns (bool) {
         if (_onGatewayEngine(safe)) {
             ILendGateway lendGateway = gateway();
             if (address(lendGateway) == address(0)) return false; // any asset: chain with no aave lending engine
@@ -122,10 +161,12 @@ abstract contract ModuleLendGatewaySandwich is ModuleCheckBalance {
     }
 
     /**
-     * @notice Front bookend: source `amount` of `asset` loose from Aave if short, then require it all present
-     * @dev The idiom every gateway consumer runs before acting: _withdrawShortfall to pull the missing part
-     *      out of the safe's Aave position, then the ModuleCheckBalance assertion that the full amount is now
-     *      loose. Returns the health factor read BEFORE the pull, which is what _ensureGatewayFloor compares
+     * @notice Front bookend: source `amount` of `asset` loose from its stable wrapper and from Aave if short, then
+     *         require it all present
+     * @dev The idiom every gateway consumer runs before acting. A stablecoin the safe holds as a StableVault
+     *      wrapper is unwrapped first (pulling the wrapper itself out of Aave if it is supplied there), then
+     *      _withdrawShortfall pulls what is still missing out of the safe's Aave position, then the
+     *      ModuleCheckBalance assertion checks that the full amount is now loose. Returns the health factor read BEFORE the pull, which is what _ensureGatewayFloor compares
      *      against — the pull itself lowers health, so a snapshot taken any later would measure the operation
      *      against its own first step.
      * @param safe The safe whose input is sourced
@@ -135,7 +176,16 @@ abstract contract ModuleLendGatewaySandwich is ModuleCheckBalance {
      */
     function _pullAndRequire(address safe, address asset, uint256 amount) internal returns (uint256 healthFactorBefore) {
         healthFactorBefore = _gatewayHealthFactor(safe);
-        _withdrawShortfall(safe, asset, amount, _getAvailableAmount(safe, asset));
+        uint256 looseAvailable = _getAvailableAmount(safe, asset);
+        if (amount > looseAvailable) {
+            address wrapper = _stableWrapperOf(asset);
+            if (wrapper != address(0)) {
+                uint256 shortfall = amount - looseAvailable;
+                _withdrawShortfall(safe, wrapper, shortfall, _getAvailableAmount(safe, wrapper));
+                looseAvailable += _unwrapStableShortfall(safe, asset, shortfall);
+            }
+        }
+        _withdrawShortfall(safe, asset, amount, looseAvailable);
         _checkAmountAvailable(safe, asset, amount);
     }
 
